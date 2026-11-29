@@ -267,7 +267,7 @@
       const dur = Math.max(0.1, meta.duration || this.duration);
       const copies = meta.copies || (meta.lite ? { lite: meta.liteBytes || 0 } : {});
       // Qualities, worst first: the smaller copies, then the full frames.
-      this.tiers = ['lite', 'mid'].filter(n => n in copies).map(n => ({ v: n, bps: copies[n] / dur }))
+      this.tiers = ['lite', 'mid', 'hd'].filter(n => n in copies).map(n => ({ v: n, bps: copies[n] / dur }))
         .concat([{ v: null, bps: (meta.frameBytes || meta.bytes || 0) / dur }]);
       this.top = this.tiers.length - 1;
       this.base = 0;

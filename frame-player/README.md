@@ -12,7 +12,7 @@ splits it with ffmpeg and keeps it in a library you can play or delete.
   serves the player. For each video it runs **yt-dlp** (links) and then one
   **ffmpeg** pass that writes `frames/000001.jpg …` at the chosen frame rate
   and size, plus `audio.m4a`, then smaller copies: `lite/` (360p, about a
-  fifth of the size) and, for 720p and up, `mid/` (540p). Videos made before
+  fifth of the size) and, for 720p and up, `mid/` (540p), and for 1080p, `hd/` (720p). Videos made before
   the copies existed get them in the background when the server starts. Jobs run one at a time; progress is shown in the
   library. Everything lives in `~/.framestudio/videos/<id>/`; the downloaded
   source is deleted once the frames are made.

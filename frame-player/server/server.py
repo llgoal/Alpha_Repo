@@ -138,7 +138,7 @@ def new_video(**fields):
         'progress': 0, 'error': '', 'created': time.time(),
         'fps': 0, 'frames': 0, 'width': 0, 'height': 0, 'duration': 0,
         'hasAudio': False, 'audioOffset': 0, 'bytes': 0,
-        'requestFps': 0, 'requestHeight': 720,
+        'requestFps': 0, 'requestHeight': 1080,
     }
     meta.update(fields)
     with META_LOCK:
@@ -426,11 +426,11 @@ def extract(vid, src, jobs):
 # Smaller copies of the frames for slower connections: (folder, height, JPEG q).
 # The player starts with what the connection can carry and replaces frames
 # further ahead with better ones as time allows.
-COPIES = (('lite', 360, '9'), ('mid', 540, '8'))
+COPIES = (('lite', 360, '9'), ('mid', 540, '8'), ('hd', 720, '6'))
 
 
 def wanted_copies(meta):
-    """lite always; mid only when the full frames are clearly bigger than it."""
+    """lite always; the others only when the full frames are clearly bigger."""
     h = meta.get('height') or 0
     return [c for c in COPIES if c[0] == 'lite' or h >= c[1] + 120]
 
@@ -579,7 +579,7 @@ class Handler(SimpleHTTPRequestHandler):
             m = re.match(r'^/media/([a-f0-9]{12})/chunk$', path)
             if m:
                 return self.send_chunk(m.group(1), q)
-            m = re.match(r'^/media/([a-f0-9]{12})/((?:frames|lite|mid)/\d{6}\.jpg|audio\.m4a|thumb\.jpg)$', path)
+            m = re.match(r'^/media/([a-f0-9]{12})/((?:frames|lite|mid|hd)/\d{6}\.jpg|audio\.m4a|thumb\.jpg)$', path)
             if m:
                 return self.send_media(vdir(m.group(1)) / m.group(2))
             return self.send_json(404, {'ok': False, 'error': 'not found'})
@@ -704,7 +704,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {'ok': False, 'error': 'Please enter a valid http(s) link'})
             meta = new_video(title=url, source=url,
                              requestFps=clean_choice(body.get('fps'), FPS_CHOICES, 0),
-                             requestHeight=clean_choice(body.get('height'), HEIGHT_CHOICES, 720))
+                             requestHeight=clean_choice(body.get('height'), HEIGHT_CHOICES, 1080))
             JOBS.add(meta['id'])
             return self.send_json(200, dict(meta, ok=True))
         if path == '/api/upload':
@@ -721,7 +721,7 @@ class Handler(SimpleHTTPRequestHandler):
                 ext = '.mp4'
             meta = new_video(title=Path(name).stem or 'Uploaded video', source='upload:' + name,
                              requestFps=clean_choice((q.get('fps') or [0])[0], FPS_CHOICES, 0),
-                             requestHeight=clean_choice((q.get('height') or [720])[0], HEIGHT_CHOICES, 720),
+                             requestHeight=clean_choice((q.get('height') or [1080])[0], HEIGHT_CHOICES, 1080),
                              burnSubs=(q.get('subs') or ['1'])[0] != '0',
                              status='uploading', stage='Uploading')
             dest = vdir(meta['id']) / ('source' + ext)
