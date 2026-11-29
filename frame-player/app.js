@@ -281,7 +281,7 @@
       this.drawn = -1;
       this.dropped = 0;
       $('timeline').max = String(Math.max(0, this.count - 1));
-      $('durTime').textContent = fmtTime(this.duration);
+      $('durTime').textContent = fmtTime(this.duration, false);
       $('nowTitle').textContent = meta.title || '';
       const mbps = meta.bytes && meta.duration ? meta.bytes * 8 / meta.duration / 1e6 : 0;
       $('nowInfo').textContent = `${fmtFps(meta.fps)} · ${meta.frames} frames · ${meta.width}×${meta.height}` + (meta.hasAudio ? ' · sound' : ' · no sound')
@@ -620,7 +620,7 @@
     }
 
     updateReadout(i) {
-      $('curTime').textContent = fmtTime(i / this.fps);
+      $('curTime').textContent = fmtTime(i / this.fps, false);
       if (!scrubbing) $('timeline').value = String(i);
       window.__frameState = { frame: i, time: this.now(), audio: this.hasAudio ? this.audio.currentTime : null, playing: this.playing, stalled: this.stalled, dropped: this.dropped, tier: this.base, shown: this.shownQ, mbps: +(this.speed() * 8 / 1e6).toFixed(1) };
     }
