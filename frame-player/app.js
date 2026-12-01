@@ -738,29 +738,35 @@
   let fakeFs = false;
   // In fullscreen the controls float over the picture and hide after 3 s
   // without a touch, mouse move or key while playing. A tap on the picture
-  // while they are hidden only brings them back.
+  // shows them when hidden and hides them when shown.
   let hudTimer = 0, hudHeld = false;
-  function showHud() {
-    card.classList.remove('hud-off');
+  const isFs = () => card.classList.contains('is-fs');
+  function armHud() {
     clearTimeout(hudTimer);
     hudTimer = setTimeout(() => {
-      if (player.playing && !player.stalled && !hudHeld && card.classList.contains('is-fs')) card.classList.add('hud-off');
-      else showHud();
+      if (player.playing && !player.stalled && !hudHeld && isFs()) card.classList.add('hud-off');
+      else armHud();   // check again later; paused, it stays as it is
     }, 3000);
   }
+  function showHud() { card.classList.remove('hud-off'); armHud(); }
+  function hideHud() { clearTimeout(hudTimer); card.classList.add('hud-off'); }
   player.onState = showHud;
   card.addEventListener('pointerdown', e => {
-    if (card.classList.contains('hud-off')) { e.preventDefault(); e.stopPropagation(); }
-    showHud();
+    if (!isFs()) return;
+    if ($('hud').contains(e.target)) { hudHeld = true; showHud(); return; }
+    if (!$('stage').contains(e.target)) return;
+    e.preventDefault();
+    card.classList.contains('hud-off') ? showHud() : hideHud();
   }, true);
   let lastXY = '';
   card.addEventListener('pointermove', e => {
-    // Browsers send moves when the page changes under a still mouse: ignore those.
+    // Mouse only (a finger moving is a tap or a drag). Browsers also send
+    // moves when the page changes under a still mouse: ignore those.
+    if (e.pointerType !== 'mouse' || !isFs()) return;
     const xy = e.clientX + ',' + e.clientY;
-    if (xy !== lastXY) { lastXY = xy; showHud(); }
+    if (xy !== lastXY) { lastXY = xy; if (!$('stage').contains(e.target) || card.classList.contains('hud-off')) showHud(); else armHud(); }
   });
   document.addEventListener('keydown', showHud);
-  $('hud').addEventListener('pointerdown', () => { hudHeld = true; });
   document.addEventListener('pointerup', () => { hudHeld = false; });
   document.addEventListener('pointercancel', () => { hudHeld = false; });
   function updateFs() {
