@@ -694,6 +694,7 @@
       window.__frameState = { frame: i, time: this.now(), audio: this.hasAudio ? this.audio.currentTime : null, playing: this.playing, stalled: this.stalled, dropped: this.dropped, tier: this.base, shown: this.shownQ, stallNet: this.stallNet || 0, stallDecode: this.stallDecode || 0, mbps: +(this.speed() * 8 / 1e6).toFixed(1) };
     }
     updateButton() {
+      if (this.onState) this.onState();
       $('playBtn').innerHTML = this.playing ? ICONS.pause : ICONS.play;
       $('playBtn').setAttribute('aria-label', this.playing ? 'Pause' : 'Play');
     }
@@ -735,9 +736,37 @@
   const nativeFs = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
   const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
   let fakeFs = false;
+  // In fullscreen the controls float over the picture and hide after 3 s
+  // without a touch, mouse move or key while playing. A tap on the picture
+  // while they are hidden only brings them back.
+  let hudTimer = 0, hudHeld = false;
+  function showHud() {
+    card.classList.remove('hud-off');
+    clearTimeout(hudTimer);
+    hudTimer = setTimeout(() => {
+      if (player.playing && !player.stalled && !hudHeld && card.classList.contains('is-fs')) card.classList.add('hud-off');
+      else showHud();
+    }, 3000);
+  }
+  player.onState = showHud;
+  card.addEventListener('pointerdown', e => {
+    if (card.classList.contains('hud-off')) { e.preventDefault(); e.stopPropagation(); }
+    showHud();
+  }, true);
+  let lastXY = '';
+  card.addEventListener('pointermove', e => {
+    // Browsers send moves when the page changes under a still mouse: ignore those.
+    const xy = e.clientX + ',' + e.clientY;
+    if (xy !== lastXY) { lastXY = xy; showHud(); }
+  });
+  document.addEventListener('keydown', showHud);
+  $('hud').addEventListener('pointerdown', () => { hudHeld = true; });
+  document.addEventListener('pointerup', () => { hudHeld = false; });
+  document.addEventListener('pointercancel', () => { hudHeld = false; });
   function updateFs() {
     const on = fakeFs || fsElement() === card;
     card.classList.toggle('is-fs', on);
+    showHud();
     document.body.classList.toggle('fs-lock', on);
     $('fsBtn').innerHTML = on ? ICONS.fsExit : ICONS.fs;
     $('fsBtn').setAttribute('aria-label', on ? 'Exit fullscreen' : 'Fullscreen');

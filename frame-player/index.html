@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#09090c">
   <meta name="description" content="Turns a video into frame images and plays them back at their frame rate with sound.">
   <title>Frame Studio</title>
-  <link rel="stylesheet" href="./styles.css?v=10">
+  <link rel="stylesheet" href="./styles.css?v=11">
 </head>
 <body>
   <main class="shell">
@@ -64,6 +64,7 @@
         <canvas id="canvas"></canvas>
         <div class="badge buffer-badge" id="bufferBadge" hidden>Buffering…</div>
       </div>
+      <div class="hud" id="hud">
       <div class="timeline-row">
         <span id="curTime">0:00</span>
         <input id="timeline" type="range" min="0" max="1000" step="1" value="0" aria-label="Position">
@@ -81,6 +82,7 @@
         <button class="ctl" id="muteBtn" title="Mute (M)" aria-label="Mute"></button>
         <button class="ctl" id="fsBtn" title="Fullscreen (F)" aria-label="Fullscreen"></button>
       </div>
+      </div>
       <div class="now">
         <strong id="nowTitle"></strong>
         <span class="resume" id="resumeInfo" hidden><span id="resumeText"></span> · <button class="link" id="restartBtn" type="button">Start over</button></span>
@@ -94,6 +96,6 @@
       <p class="empty" id="libEmpty" hidden>No videos yet. Paste a YouTube link to start.</p>
     </section>
   </main>
-  <script src="./app.js?v=17"></script>
+  <script src="./app.js?v=18"></script>
 </body>
 </html>

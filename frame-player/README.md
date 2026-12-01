@@ -39,7 +39,9 @@ splits it with ffmpeg and keeps it in a library you can play or delete.
   Off" to skip. HDR is tone-mapped to normal colours and non-square pixels
   (DVD rips) are made square.
 - Controls: play/pause (space), back/forward 10 s (← →), frame by frame (, .),
-  timeline, speed 0.25–2×, volume/mute (M), fullscreen (F).
+  timeline, speed 0.25–2×, volume/mute (M), fullscreen (F). In fullscreen the
+  picture fills the screen and the controls float over it, hiding after 3 s
+  while playing; a tap or mouse move brings them back.
 
 ## Install on the Mac mini
 
