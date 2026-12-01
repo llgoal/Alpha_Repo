@@ -7,8 +7,9 @@
   const ICONS = {
     play: svg('<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/>'),
     pause: svg('<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>'),
-    prev: svg('<rect x="5" y="5" width="2.5" height="14" rx="1"/><path d="M19 6.2v11.6a.9.9 0 0 1-1.4.75L9.3 12.75a.9.9 0 0 1 0-1.5l8.3-5.8a.9.9 0 0 1 1.4.75z"/>'),
-    next: svg('<rect x="16.5" y="5" width="2.5" height="14" rx="1"/><path d="M5 6.2v11.6a.9.9 0 0 0 1.4.75l8.3-5.8a.9.9 0 0 0 0-1.5L6.4 5.45A.9.9 0 0 0 5 6.2z"/>'),
+    // Circular arrow with "10": skip back / forward 10 seconds.
+    back10: svg('<path d="M12 4.5a7.5 7.5 0 1 1-7.3 9.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 1.5v6l-4-3z"/><text x="12.2" y="15.9" font-size="8.5" font-weight="700" text-anchor="middle" font-family="system-ui, sans-serif">10</text>'),
+    fwd10: svg('<path d="M12 4.5a7.5 7.5 0 1 0 7.3 9.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 1.5v6l4-3z"/><text x="11.8" y="15.9" font-size="8.5" font-weight="700" text-anchor="middle" font-family="system-ui, sans-serif">10</text>'),
     sound: svg('<path d="M4 9.5v5a1 1 0 0 0 1 1h3l4.3 3.6a.8.8 0 0 0 1.3-.6V5.5a.8.8 0 0 0-1.3-.6L8 8.5H5a1 1 0 0 0-1 1z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'),
     muted: svg('<path d="M4 9.5v5a1 1 0 0 0 1 1h3l4.3 3.6a.8.8 0 0 0 1.3-.6V5.5a.8.8 0 0 0-1.3-.6L8 8.5H5a1 1 0 0 0-1 1z"/><path d="M17 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'),
     fs: svg('<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'),
@@ -718,8 +719,9 @@
 
   $('playBtn').addEventListener('click', () => player.toggle());
   $('restartBtn').addEventListener('click', () => { player.seekFrame(0); $('resumeInfo').hidden = true; });
-  $('prevBtn').addEventListener('click', () => player.step(-1));
-  $('nextBtn').addEventListener('click', () => player.step(1));
+  const skip = secs => { if (player.meta) player.seekFrame(player.frameAt(player.now()) + Math.round(secs * player.fps)); };
+  $('prevBtn').addEventListener('click', () => skip(-10));
+  $('nextBtn').addEventListener('click', () => skip(10));
   $('rateSelect').addEventListener('change', () => player.setRate(player.rate));
   $('timeline').addEventListener('input', () => { scrubbing = true; player.seekFrame(Number($('timeline').value)); });
   $('timeline').addEventListener('change', () => { scrubbing = false; });
@@ -763,8 +765,10 @@
   document.addEventListener('keydown', e => {
     if (!player.meta || ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) && e.target.type !== 'range') return;
     if (e.key === ' ') { e.preventDefault(); player.toggle(); }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); e.shiftKey ? player.seekFrame(player.frameAt(player.now()) - Math.round(player.fps * 5)) : player.step(-1); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); e.shiftKey ? player.seekFrame(player.frameAt(player.now()) + Math.round(player.fps * 5)) : player.step(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); skip(-10); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); skip(10); }
+    else if (e.key === ',') player.step(-1);   // frame by frame
+    else if (e.key === '.') player.step(1);
     else if (e.key.toLowerCase() === 'm') $('muteBtn').click();
     else if (e.key.toLowerCase() === 'f') $('fsBtn').click();
   });
@@ -905,7 +909,7 @@
     note('Uploading 0%');
   }
 
-  $('prevBtn').innerHTML = ICONS.prev; $('nextBtn').innerHTML = ICONS.next; $('playBtn').innerHTML = ICONS.play;
+  $('prevBtn').innerHTML = ICONS.back10; $('nextBtn').innerHTML = ICONS.fwd10; $('playBtn').innerHTML = ICONS.play;
   updateMute(); updateFs();
   refresh();
 })();
