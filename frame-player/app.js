@@ -725,7 +725,7 @@
     if (v.status === 'ready') {
       return `${fmtTime(v.duration, false)} · ${fmtFps(v.fps)} · ${v.frames} frames · ${v.height}p · ${fmtBytes(v.bytes)}`;
     }
-    if (v.status === 'error') return v.error === '已取消' ? 'Cancelled' : (v.error || 'Failed');
+    if (v.status === 'error') return v.error || 'Failed';
     const pct = v.progress ? ` ${Math.round(v.progress)}%` : '';
     const label = { queued: 'Waiting', uploading: 'Uploading', downloading: 'Downloading', processing: 'Splitting frames' }[v.status] || v.status;
     return label + pct;
