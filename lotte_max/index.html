@@ -44,7 +44,8 @@
     .chart .bar.hot { background: var(--bar-hot); }
     .chart .bar.cold { background: var(--bar-cold); }
     .chart .lbl { font-size: 10px; color: var(--muted); margin-top: 2px; }
-    .chart .exp { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--muted); pointer-events: none; }
+    .chart .barbox { position: relative; flex: 1; width: 100%; display: flex; align-items: flex-end; }
+    .chart .exp { position: absolute; left: -1px; right: -1px; border-top: 2px solid var(--text); opacity: .55; pointer-events: none; }
     .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 8px; }
     .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
     table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -96,9 +97,9 @@
     <h2>How often each number was drawn</h2>
     <div class="chartwrap"><div class="chart" id="chart"></div></div>
     <div class="legend">
-      <span><span class="sw" style="background:var(--bar-hot)"></span>Top 7 most drawn</span>
-      <span><span class="sw" style="background:var(--bar-cold)"></span>7 least drawn</span>
-      <span><span class="sw" style="background:transparent;border-top:2px dashed var(--muted);height:0"></span>Expected count if every number were equally likely</span>
+      <span><span class="sw" style="background:var(--bar-hot)"></span>7 furthest above expected</span>
+      <span><span class="sw" style="background:var(--bar-cold)"></span>7 furthest below expected</span>
+      <span><span class="sw" style="background:transparent;border-top:2px solid var(--text);opacity:.55;height:0"></span>Expected count if every number were equally likely (only counting draws that number could appear in)</span>
     </div>
     <div class="muted small" id="spreadNote" style="margin-top:8px"></div>
   </div>
@@ -235,14 +236,22 @@ function render() {
   const mixed = pools.length > 1;
 
   // Expected count per number (sum over draws of per/pool).
-  const expected = selected.reduce((s, d) => s + per / d.pool, 0);
-  const sd = Math.sqrt(selected.reduce((s, d) => s + (per / d.pool) * (1 - per / d.pool), 0));
+  // Expected count and spread per number, using only draws where that number was in the pool.
+  const expN = new Array(a.maxPool + 1).fill(0), sdN = new Array(a.maxPool + 1).fill(0);
+  for (const d of selected) {
+    const p = per / d.pool;
+    for (let n = 1; n <= d.pool; n++) { expN[n] += p; sdN[n] += p * (1 - p); }
+  }
+  for (let n = 1; n <= a.maxPool; n++) sdN[n] = Math.sqrt(sdN[n]);
+  const z = n => sdN[n] ? (a.single[n] - expN[n]) / sdN[n] : 0;
 
   const ranked = [];
   for (let n = 1; n <= a.maxPool; n++) ranked.push(n);
   ranked.sort((x, y) => a.single[y] - a.single[x] || x - y);
-  const hot = new Set(ranked.slice(0, 7));
-  const cold = new Set(ranked.slice(-7));
+  // Colour by distance from each number's own expectation, so newer numbers are not unfairly "cold".
+  const byZ = ranked.slice().sort((x, y) => z(y) - z(x) || x - y);
+  const hot = new Set(byZ.slice(0, 7));
+  const cold = new Set(byZ.slice(-7));
 
   $('stats').innerHTML = [
     ['Draws analysed', a.total],
@@ -250,7 +259,7 @@ function render() {
     ['Number pool', mixed ? pools.sort().join(' / ') + ' (mixed)' : pools[0]],
     ['Most drawn', `${ranked[0]} (${a.single[ranked[0]]}x)`],
     ['Least drawn', `${ranked[ranked.length - 1]} (${a.single[ranked[ranked.length - 1]]}x)`],
-    ['Expected per number', expected.toFixed(1)],
+    ['Expected per number', mixed ? 'varies by era' : expN[1].toFixed(1)],
   ].map(([k, v]) => `<div class="stat"><span class="muted small">${k}</span><b>${v}</b></div>`).join('');
 
   // Bar chart
@@ -259,20 +268,19 @@ function render() {
   for (let n = 1; n <= a.maxPool; n++) {
     const h = a.single[n] / maxCount * 100;
     const cls = hot.has(n) ? 'hot' : cold.has(n) ? 'cold' : '';
-    html += `<div class="col" title="${n}: ${a.single[n]} times"><div class="bar ${cls}" style="height:${h}%"></div><div class="lbl">${n}</div></div>`;
+    const e = Math.min(expN[n] / maxCount * 100, 100);
+    html += `<div class="col" title="${n}: ${a.single[n]} times, expected ${expN[n].toFixed(1)}"><div class="barbox"><div class="bar ${cls}" style="height:${h}%"></div><div class="exp" style="bottom:${e}%"></div></div><div class="lbl">${n}</div></div>`;
   }
-  const expPct = expected / maxCount * 100;
-  html += `<div class="exp" style="bottom:calc(${expPct}% * (220 - 8 - 16) / 220 + 16px)"></div>`;
   $('chart').innerHTML = html;
 
-  const within = ranked.filter(n => Math.abs(a.single[n] - expected) <= 2 * sd).length;
-  $('spreadNote').textContent = mixed
-    ? 'Note: this range mixes games with different number pools, so numbers above 49 or 50 had fewer chances to be drawn.'
-    : `Pure chance would put about 95% of numbers within ${(2 * sd).toFixed(1)} of the expected count. Here ${within} of ${a.maxPool} are - the spread you see is what randomness normally looks like.`;
+  const within = ranked.filter(n => Math.abs(z(n)) <= 2).length;
+  $('spreadNote').textContent = (mixed
+    ? 'This range mixes games with different number pools, so numbers above 49 or 50 had fewer chances; their expected marks are lower to match. '
+    : '') + `Pure chance would put about 95% of numbers within two standard deviations (about ${(2 * sdN[1]).toFixed(1)} draws for number 1) of their expected count. Here ${within} of ${a.maxPool} are - the spread you see is what randomness normally looks like.`;
 
   // Singles
   $('singles').innerHTML = '<tr><th>#</th><th>Number</th><th>Times</th><th>vs expected</th></tr>' +
-    ranked.slice(0, 20).map((n, i) => `<tr><td>${i + 1}</td><td>${ball(n)}</td><td>${a.single[n]}</td><td class="${a.single[n] >= expected ? 'hot-t' : 'cold-t'}">${a.single[n] - expected >= 0 ? '+' : ''}${(a.single[n] - expected).toFixed(1)}</td></tr>`).join('');
+    ranked.slice(0, 20).map((n, i) => `<tr><td>${i + 1}</td><td>${ball(n)}</td><td>${a.single[n]}</td><td class="${a.single[n] >= expN[n] ? 'hot-t' : 'cold-t'}">${a.single[n] - expN[n] >= 0 ? '+' : ''}${(a.single[n] - expN[n]).toFixed(1)}</td></tr>`).join('');
 
   // Overdue
   const od = [];
