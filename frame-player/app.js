@@ -60,7 +60,7 @@
   }
   function updatePlayButton() {
     const playing = isPlaying(); els.play.classList.toggle('playing', playing);
-    els.play.setAttribute('aria-label', playing ? '暂停' : '播放');
+    els.play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
     setStatus(playing ? 'PLAYING' : state.ready ? (state.mode === 'canvas' ? 'WEBCODECS READY' : 'PAUSED') : 'READY');
   }
   function sourceName(url) {
@@ -237,14 +237,14 @@
     stopCanvasPlayback(false); state.playing = true; const token = state.playbackToken; updatePlayButton();
     runCanvasPlayback(token).catch(() => {
       if (token !== state.playbackToken) return; stopCanvasPlayback(false);
-      updatePlayButton(); setStatus('DECODE ERROR', true); showMessage('播放解码失败。请尝试 H.264 编码的标准 MP4 文件。');
+      updatePlayButton(); setStatus('DECODE ERROR', true); showMessage('Playback decoding failed. Try a standard H.264 MP4 file.');
     });
   }
   async function loadCanvasSource(source, label) {
     resetSource(); hideMessage(); const loadId = ++state.loadId; state.mode = 'canvas';
     els.loading.hidden = false; els.sourceName.textContent = label; setStatus('PREPARING WEBCODECS');
     if (!('VideoDecoder' in window) || !('EncodedVideoChunk' in window)) {
-      els.loading.hidden = true; setStatus('UNSUPPORTED', true); showMessage('当前浏览器不支持 WebCodecs。请使用最新版 Chrome、Edge 或其他支持 WebCodecs 的浏览器。'); return;
+      els.loading.hidden = true; setStatus('UNSUPPORTED', true); showMessage('This browser does not support WebCodecs. Use a recent Chrome, Edge or another browser with WebCodecs.'); return;
     }
     try {
       const result = await demuxMP4(source, loadId); if (loadId !== state.loadId) return;
@@ -256,7 +256,7 @@
       if (error.message === 'cancelled') return;
       state.ready = false; els.loading.hidden = true; setControls(false); setStatus('MP4 ERROR', true);
       const codec = error.message === 'unsupported-codec';
-      showMessage(codec ? '这个 MP4 的视频编码不受当前浏览器支持。建议使用 H.264/AVC 编码。' : '无法解析这个 MP4。直链必须允许跨域读取和 HTTP Range 请求，也可以改用本地 MP4。');
+      showMessage(codec ? 'This browser does not support the video codec of this MP4. H.264/AVC is recommended.' : 'Could not parse this MP4. A direct link must allow cross-origin reads and HTTP Range requests; you can also use a local MP4.');
     }
   }
 
@@ -305,11 +305,11 @@
           },
           onError: event => {
             if (loadId !== state.loadId) return; state.ready = false; els.loading.hidden = true; setControls(false); setStatus('YOUTUBE ERROR', true);
-            showMessage(event.data === 101 || event.data === 150 ? '该视频禁止在其他网页嵌入播放。' : 'YouTube 无法播放这个视频；它可能是私密、已删除或受地区限制。');
+            showMessage(event.data === 101 || event.data === 150 ? 'This video cannot be embedded on other sites.' : 'YouTube cannot play this video; it may be private, deleted or region-restricted.');
           }
         }
       });
-    } catch { if (loadId !== state.loadId) return; els.loading.hidden = true; setControls(false); setStatus('YOUTUBE ERROR', true); showMessage('无法连接 YouTube 播放器。请检查网络或内容拦截设置。'); }
+    } catch { if (loadId !== state.loadId) return; els.loading.hidden = true; setControls(false); setStatus('YOUTUBE ERROR', true); showMessage('Could not reach the YouTube player. Check your network or content blocker.'); }
   }
   function validateMP4Url(raw) {
     const parsed = new URL(raw); if (!['https:', 'http:'].includes(parsed.protocol)) throw new Error('protocol');
@@ -318,11 +318,11 @@
   function seekCanvasByTime(seconds) {
     let low = 0, high = state.presentation.length - 1;
     while (low < high) { const mid = Math.floor((low + high) / 2); if (state.presentation[mid].cts / state.presentation[mid].timescale < seconds) low = mid + 1; else high = mid; }
-    renderCanvasFrame(low).catch(() => showMessage('无法解码所选帧。'));
+    renderCanvasFrame(low).catch(() => showMessage('Could not decode the selected frame.'));
   }
   function stepFrame(direction) {
     if (!state.ready) return;
-    if (state.mode === 'canvas') { renderCanvasFrame(state.currentIndex + direction).catch(() => showMessage('无法解码所选帧。')); return; }
+    if (state.mode === 'canvas') { renderCanvasFrame(state.currentIndex + direction).catch(() => showMessage('Could not decode the selected frame.')); return; }
     state.youtubePlayer.pauseVideo(); stopYoutubeTimer(); const target = currentTimeValue() + direction / selectedFps(); state.youtubePlayer.seekTo(Math.max(0, target), true); updateReadout(target); setStatus('FRAME STEP');
   }
   function skip(seconds) {
@@ -332,7 +332,7 @@
   function togglePlayback() {
     if (!state.ready) return; hideMessage();
     if (state.mode === 'canvas') { state.playing ? stopCanvasPlayback() : startCanvasPlayback(); return; }
-    try { isPlaying() ? state.youtubePlayer.pauseVideo() : state.youtubePlayer.playVideo(); } catch { showMessage('播放被浏览器或设备策略阻止。请直接点击 YouTube 播放器后再试。'); }
+    try { isPlaying() ? state.youtubePlayer.pauseVideo() : state.youtubePlayer.playVideo(); } catch { showMessage('Playback was blocked by the browser or device policy. Tap the YouTube player directly and try again.'); }
     window.setTimeout(updatePlayButton, 80);
   }
 
@@ -340,9 +340,9 @@
     event.preventDefault(); hideMessage(); const raw = els.url.value.trim();
     try { const youtube = parseYouTubeUrl(raw); if (youtube) { loadYouTubeSource(youtube); return; } const url = validateMP4Url(raw); loadCanvasSource(url, sourceName(url)); }
     catch (error) {
-      if (error.message === 'youtube-id') showMessage('这个 YouTube 链接缺少有效的视频 ID。');
-      else if (error.message === 'mixed-content') showMessage('HTTPS 页面不能读取 HTTP 文件，请改用 HTTPS 地址。');
-      else showMessage('请输入完整的 YouTube 链接或 MP4 直链。');
+      if (error.message === 'youtube-id') showMessage('This YouTube link has no valid video ID.');
+      else if (error.message === 'mixed-content') showMessage('An HTTPS page cannot read an HTTP file. Use an HTTPS URL instead.');
+      else showMessage('Enter a full YouTube link or a direct MP4 URL.');
     }
   });
   els.file.addEventListener('change', () => {
@@ -360,9 +360,9 @@
   els.fps.addEventListener('change', () => updateReadout());
   els.mute.addEventListener('click', () => {
     if (state.mode !== 'youtube') return; const muted = !state.youtubePlayer.isMuted(); muted ? state.youtubePlayer.mute() : state.youtubePlayer.unMute();
-    els.mute.classList.toggle('muted', muted); els.mute.setAttribute('aria-label', muted ? '取消静音' : '静音');
+    els.mute.classList.toggle('muted', muted); els.mute.setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
   });
-  els.fullscreen.addEventListener('click', async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await els.stage.requestFullscreen(); } catch { showMessage('当前浏览器不允许进入全屏模式。', 'info'); } });
+  els.fullscreen.addEventListener('click', async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await els.stage.requestFullscreen(); } catch { showMessage('This browser does not allow fullscreen.', 'info'); } });
   document.addEventListener('keydown', event => {
     if (event.target.matches('input, select, button')) return;
     if (event.code === 'Space') { event.preventDefault(); togglePlayback(); }
