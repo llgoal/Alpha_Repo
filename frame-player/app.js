@@ -7,8 +7,9 @@
   const ICONS = {
     play: svg('<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/>'),
     pause: svg('<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>'),
-    prev: svg('<rect x="5" y="5" width="2.5" height="14" rx="1"/><path d="M19 6.2v11.6a.9.9 0 0 1-1.4.75L9.3 12.75a.9.9 0 0 1 0-1.5l8.3-5.8a.9.9 0 0 1 1.4.75z"/>'),
-    next: svg('<rect x="16.5" y="5" width="2.5" height="14" rx="1"/><path d="M5 6.2v11.6a.9.9 0 0 0 1.4.75l8.3-5.8a.9.9 0 0 0 0-1.5L6.4 5.45A.9.9 0 0 0 5 6.2z"/>'),
+    // Circular arrow with "10": skip back / forward 10 seconds.
+    back10: svg('<path d="M12 4.5a7.5 7.5 0 1 1-7.3 9.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 1.5v6l-4-3z"/><text x="12.2" y="15.9" font-size="8.5" font-weight="700" text-anchor="middle" font-family="system-ui, sans-serif">10</text>'),
+    fwd10: svg('<path d="M12 4.5a7.5 7.5 0 1 0 7.3 9.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 1.5v6l4-3z"/><text x="11.8" y="15.9" font-size="8.5" font-weight="700" text-anchor="middle" font-family="system-ui, sans-serif">10</text>'),
     sound: svg('<path d="M4 9.5v5a1 1 0 0 0 1 1h3l4.3 3.6a.8.8 0 0 0 1.3-.6V5.5a.8.8 0 0 0-1.3-.6L8 8.5H5a1 1 0 0 0-1 1z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'),
     muted: svg('<path d="M4 9.5v5a1 1 0 0 0 1 1h3l4.3 3.6a.8.8 0 0 0 1.3-.6V5.5a.8.8 0 0 0-1.3-.6L8 8.5H5a1 1 0 0 0-1 1z"/><path d="M17 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'),
     fs: svg('<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'),
@@ -271,11 +272,15 @@
         .concat([{ v: null, bps: (meta.frameBytes || meta.bytes || 0) / dur }]);
       this.top = this.tiers.length - 1;
       this.base = 0;
-      this.safe = Math.ceil(this.fps * 6);
+      this.safe = Math.ceil(this.fps * 3);     // next seconds: at the base quality
+      this.cover = Math.ceil(this.fps * 30);   // beyond that: something, even if small
+      this.upgrades = new Map();               // chunk -> AbortController of better-frame fetches
       // Up to a minute ahead, or about 80 MB of full frames.
       const perFrame = this.tiers[this.top].bps / this.fps || 1;
-      this.blobAhead = Math.max(this.safe, Math.min(Math.ceil(this.fps * 60), Math.floor(80e6 / perFrame)));
+      this.blobAhead = Math.max(this.cover, Math.min(Math.ceil(this.fps * 60), Math.floor(80e6 / perFrame)));
       this.net = { bytes: 0, busy: 0, since: 0 };
+      this.slow = { bytes: 0, busy: 0 };
+      this.recv = 0;
       this.asked = new Set();
       this.wall = { base: 0, at: performance.now() };
       this.drawn = -1;
@@ -302,6 +307,8 @@
       this.gen++;
       for (const e of this.cache.values()) if (e.bitmap) e.bitmap.close();
       this.cache.clear();
+      this.recv = 0;
+      if (this.upgrades) { for (const ctl of this.upgrades.values()) ctl.abort(); this.upgrades.clear(); }
       this.inflight = 0;
       this.setAudioSource('');
       this.meta = null;
@@ -339,18 +346,36 @@
       if (!e) { e = {}; this.cache.set(i, e); }
       return e;
     }
-    // --- connection speed: bytes received over the time any request was open
-    netStart() {
-      if (this.inflight++ === 0) this.net.since = performance.now();
+    // --- connection speed: bytes received over the time any reply body was
+    // coming in (from its headers to its end). Counting from the request
+    // instead would charge the round trip to the bandwidth, which on a
+    // mobile link with small chunks makes it look several times slower.
+    netStart() { this.inflight++; }
+    bodyStart() {
+      if (this.recv++ === 0) this.net.since = performance.now();
     }
-    netEnd(bytes) {
+    netEnd(bytes, receiving) {
+      this.inflight--;
+      if (!receiving) return;
       this.net.bytes += bytes;
-      if (--this.inflight === 0) this.net.busy += performance.now() - this.net.since;
-      // Weigh the last ~10 s of transfer, not the whole session.
+      this.slow.bytes += bytes;
+      if (--this.recv === 0) {
+        const d = performance.now() - this.net.since;
+        this.net.busy += d;
+        this.slow.busy += d;
+      }
+      // Weigh the last ~10 s of transfer for the quick estimate, and the
+      // last ~minute for the steady one.
       if (this.net.busy > 10000) { this.net.busy /= 2; this.net.bytes /= 2; }
+      if (this.slow.busy > 60000) { this.slow.busy /= 2; this.slow.bytes /= 2; }
+    }
+    // What the connection carries over the longer run (a minute), which on a
+    // mobile link is what the quality can be planned on.
+    steadySpeed() {
+      return this.slow.busy > 3000 ? this.slow.bytes / this.slow.busy * 1000 : this.speed();
     }
     speed() {
-      const busy = this.net.busy + (this.inflight ? performance.now() - this.net.since : 0);
+      const busy = this.net.busy + (this.recv ? performance.now() - this.net.since : 0);
       // Bytes per second; unknown until enough has come in.
       return busy > 300 || this.net.bytes > 3e5 ? this.net.bytes / Math.max(busy, 1) * 1000 : 0;
     }
@@ -372,11 +397,12 @@
       e.loading = true;
       this.netStart();
       let got = 0;
+      let receiving = false;
       fetch(media(this.meta.id, (v || 'frames') + '/' + frameName(i)))
-        .then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+        .then(r => { if (!r.ok) throw new Error(r.status); if (gen === this.gen) { receiving = true; this.bodyStart(); } return r.blob(); })
         .then(b => { got = b.size; if (gen === this.gen) { e.blob = b; e.q = q; } })
         .catch(() => {})
-        .finally(() => { if (gen === this.gen) { e.loading = false; this.netEnd(got); } });
+        .finally(() => { if (gen === this.gen) { e.loading = false; this.netEnd(got, receiving); } });
     }
     decode(i) {
       const e = this.entry(i), gen = this.gen;
@@ -388,18 +414,26 @@
         .catch(() => {})
         .finally(() => { e.decoding = false; });
     }
-    fetchChunk(c, q) {
+    fetchChunk(c, q, upgrade = false) {
       const gen = this.gen, from = c * this.chunk, n = Math.min(this.chunk, this.count - from), v = this.tiers[q].v;
       this.chunkLoading.add(c);
       this.netStart();
       let got = 0;
+      const ctl = new AbortController();
+      if (upgrade) this.upgrades.set(c, ctl);
       const url = media(this.meta.id, 'chunk') + `&from=${from}&n=${n}` + (v ? '&v=' + v : '');
       // Asked before: the browser's cache may answer, which says nothing
       // about the network, so it is left out of the speed estimate.
       const again = this.asked.has(url);
       this.asked.add(url);
-      fetch(url)
-        .then(r => { if (r.status === 404 && !v) this.useChunks = false; if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      let receiving = false;
+      fetch(url, { signal: ctl.signal })
+        .then(r => {
+          if (r.status === 404 && !v) this.useChunks = false;
+          if (!r.ok) throw new Error(r.status);
+          if (gen === this.gen) { receiving = true; this.bodyStart(); }
+          return r.arrayBuffer();
+        })
         .then(buf => {
           if (!again) got = buf.byteLength;
           if (gen !== this.gen) return;
@@ -419,7 +453,13 @@
           }
         })
         .catch(() => {})
-        .finally(() => { if (gen === this.gen) { this.chunkLoading.delete(c); this.netEnd(got); } });
+        .finally(() => { if (gen === this.gen) { this.chunkLoading.delete(c); this.upgrades.delete(c); this.netEnd(got, receiving); } });
+    }
+    // How many frames from i on are here, in a row (at most n).
+    coveredFrom(i, n) {
+      const end = Math.min(this.count, i + n);
+      for (let k = i; k < end; k++) { const e = this.cache.get(k); if (!e || !e.blob) return k - i; }
+      return end - i;
     }
     // Worst quality held for chunk c from frame cur on (-1: some missing).
     chunkQ(c, cur) {
@@ -440,29 +480,55 @@
         const first = Math.floor(cur / this.chunk), lastC = Math.floor(last / this.chunk);
         const safeC = Math.floor(Math.min(this.count - 1, cur + this.safe) / this.chunk);
         // 1. The next few seconds, at the base quality, nearest first.
-        let needSafe = false;
+        let busy = false;
         for (let c = first; c <= safeC && this.inflight < 2; c++) {
           if (this.chunkLoading.has(c) || this.chunkQ(c, cur) >= 0) continue;
-          needSafe = true;
+          busy = true;
           this.fetchChunk(c, this.base);
         }
-        // 2. With what is left, better frames further ahead: for each chunk,
-        // nearest first, the best quality that arrives well before it plays.
+        // 2. Keep the next 30 s covered, at the quality the connection
+        // carries over the longer run (part of it goes to better frames
+        // later); when under 10 s are left (a dead spot in the signal), with
+        // the smallest frames, so the picture keeps going.
         const sp = this.speed();
-        if (!needSafe && this.inflight < 2 && sp) {
-          const from = Math.floor((cur + this.fps) / this.chunk);
-          for (let c = Math.max(first, from); c <= lastC; c++) {
-            if (this.chunkLoading.has(c)) continue;
-            const have = this.chunkQ(c, cur);
-            if (have >= this.top) continue;
-            const lead = (c * this.chunk - cur) / this.fps / this.rate;   // seconds until it plays
-            let pick = -1;
-            for (let t = this.top; t > have; t--) {
-              const secs = this.tiers[t].bps * this.chunk / this.fps / sp;
-              if (secs + 0.3 < lead * 0.7) { pick = t; break; }
-            }
-            if (pick >= 0) { this.fetchChunk(c, pick); break; }
+        let steady = 0;
+        const room = Math.min(sp || 0, this.steadySpeed() || 0) * 0.75;
+        for (let t = 1; t <= this.top; t++) if (this.tiers[t].bps * this.rate < room) steady = t;
+        this.steady = steady;
+        const covered = this.coveredFrom(cur, this.cover);
+        if (covered < this.cover) {
+          const low = covered < this.fps * 10;
+          // Running low: stop fetching better frames for later, so all the
+          // bandwidth goes to what is needed soon.
+          if (low) for (const ctl of this.upgrades.values()) ctl.abort();
+          for (let c = first; c <= Math.floor(Math.min(this.count - 1, cur + this.cover) / this.chunk) && this.inflight < 2; c++) {
+            if (this.chunkLoading.has(c) || this.chunkQ(c, cur) >= 0) continue;
+            if (low) busy = true;   // both requests; otherwise one, the other for better frames
+            this.fetchChunk(c, low ? 0 : steady);
+            break;
           }
+        }
+        // 3. With what is left, better frames further ahead. First bring
+        // every chunk up to the quality the connection can keep up with
+        // (nearest first); only when that is done, go higher where there is
+        // time. Jumping straight to the best one would fall behind and leave
+        // most of the video at the smallest size.
+        if (!busy && this.inflight < 2 && sp && covered >= Math.min(this.count - cur, this.fps * 10)) {
+          const from = Math.max(first, Math.floor((cur + this.fps) / this.chunk));
+          const tryUp = cap => {
+            for (let c = from; c <= lastC; c++) {
+              if (this.chunkLoading.has(c)) continue;
+              const have = this.chunkQ(c, cur);
+              if (have >= cap) continue;
+              const lead = (c * this.chunk - cur) / this.fps / this.rate;   // seconds until it plays
+              for (let t = cap; t > have; t--) {
+                const secs = this.tiers[t].bps * this.chunk / this.fps / sp;
+                if (secs + 0.3 < lead * 0.7) { this.fetchChunk(c, t, have >= 0); return true; }
+              }
+            }
+            return false;
+          };
+          if (!tryUp(steady)) tryUp(this.top);
         }
       } else {
         for (let i = cur; i <= Math.min(last, cur + this.safe) && this.inflight < 6; i++) {
@@ -510,7 +576,7 @@
       this.updateButton();
       if (this.hasAudio) audioCtx();   // unlock Web Audio while we have the tap
       const i = this.frameAt(this.now());
-      if (this.canStart(i, 1.5)) { this.stalled = true; this.resume(); return; }
+      if (this.canStart(i, 2)) { this.stalled = true; this.resume(); return; }
       this.stalled = true;   // start once a little is buffered
       $('bufferBadge').hidden = false;
       if (this.hasAudio && !(this.audio instanceof WebAudioOut)) {
@@ -604,9 +670,12 @@
         if (this.stalled) {
           // After running dry, wait for a few seconds of frames, so it does
           // not stop again a moment later.
-          if (this.canStart(i, this.dropped ? 3 : 1.5)) this.resume();
+          if (this.canStart(i, this.dropped ? 5 : 2)) this.resume();
         } else if (!this.readyFrom(i, 1)) {
           this.dropped++;
+          // Why it ran dry: the frame had not arrived, or arrived but was not decoded yet.
+          const e = this.cache.get(i);
+          if (e && e.blob) this.stallDecode = (this.stallDecode || 0) + 1; else this.stallNet = (this.stallNet || 0) + 1;
           this.stall();
         }
       }
@@ -622,9 +691,10 @@
     updateReadout(i) {
       $('curTime').textContent = fmtTime(i / this.fps, false);
       if (!scrubbing) $('timeline').value = String(i);
-      window.__frameState = { frame: i, time: this.now(), audio: this.hasAudio ? this.audio.currentTime : null, playing: this.playing, stalled: this.stalled, dropped: this.dropped, tier: this.base, shown: this.shownQ, mbps: +(this.speed() * 8 / 1e6).toFixed(1) };
+      window.__frameState = { frame: i, time: this.now(), audio: this.hasAudio ? this.audio.currentTime : null, playing: this.playing, stalled: this.stalled, dropped: this.dropped, tier: this.base, shown: this.shownQ, stallNet: this.stallNet || 0, stallDecode: this.stallDecode || 0, mbps: +(this.speed() * 8 / 1e6).toFixed(1) };
     }
     updateButton() {
+      if (this.onState) this.onState();
       $('playBtn').innerHTML = this.playing ? ICONS.pause : ICONS.play;
       $('playBtn').setAttribute('aria-label', this.playing ? 'Pause' : 'Play');
     }
@@ -644,13 +714,15 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 
   const player = new Player();
+  window.__pl = player;   // for debugging from the console
   let scrubbing = false;
   let userMuted = false;
 
   $('playBtn').addEventListener('click', () => player.toggle());
   $('restartBtn').addEventListener('click', () => { player.seekFrame(0); $('resumeInfo').hidden = true; });
-  $('prevBtn').addEventListener('click', () => player.step(-1));
-  $('nextBtn').addEventListener('click', () => player.step(1));
+  const skip = secs => { if (player.meta) player.seekFrame(player.frameAt(player.now()) + Math.round(secs * player.fps)); };
+  $('prevBtn').addEventListener('click', () => skip(-10));
+  $('nextBtn').addEventListener('click', () => skip(10));
   $('rateSelect').addEventListener('change', () => player.setRate(player.rate));
   $('timeline').addEventListener('input', () => { scrubbing = true; player.seekFrame(Number($('timeline').value)); });
   $('timeline').addEventListener('change', () => { scrubbing = false; });
@@ -664,9 +736,43 @@
   const nativeFs = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
   const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
   let fakeFs = false;
+  // In fullscreen the controls float over the picture and hide after 3 s
+  // without a touch, mouse move or key while playing. A tap on the picture
+  // shows them when hidden and hides them when shown.
+  let hudTimer = 0, hudHeld = false;
+  const isFs = () => card.classList.contains('is-fs');
+  function armHud() {
+    clearTimeout(hudTimer);
+    hudTimer = setTimeout(() => {
+      if (player.playing && !player.stalled && !hudHeld && isFs()) card.classList.add('hud-off');
+      else armHud();   // check again later; paused, it stays as it is
+    }, 3000);
+  }
+  function showHud() { card.classList.remove('hud-off'); armHud(); }
+  function hideHud() { clearTimeout(hudTimer); card.classList.add('hud-off'); }
+  player.onState = showHud;
+  card.addEventListener('pointerdown', e => {
+    if (!isFs()) return;
+    if ($('hud').contains(e.target)) { hudHeld = true; showHud(); return; }
+    if (!$('stage').contains(e.target)) return;
+    e.preventDefault();
+    card.classList.contains('hud-off') ? showHud() : hideHud();
+  }, true);
+  let lastXY = '';
+  card.addEventListener('pointermove', e => {
+    // Mouse only (a finger moving is a tap or a drag). Browsers also send
+    // moves when the page changes under a still mouse: ignore those.
+    if (e.pointerType !== 'mouse' || !isFs()) return;
+    const xy = e.clientX + ',' + e.clientY;
+    if (xy !== lastXY) { lastXY = xy; if (!$('stage').contains(e.target) || card.classList.contains('hud-off')) showHud(); else armHud(); }
+  });
+  document.addEventListener('keydown', showHud);
+  document.addEventListener('pointerup', () => { hudHeld = false; });
+  document.addEventListener('pointercancel', () => { hudHeld = false; });
   function updateFs() {
     const on = fakeFs || fsElement() === card;
     card.classList.toggle('is-fs', on);
+    showHud();
     document.body.classList.toggle('fs-lock', on);
     $('fsBtn').innerHTML = on ? ICONS.fsExit : ICONS.fs;
     $('fsBtn').setAttribute('aria-label', on ? 'Exit fullscreen' : 'Fullscreen');
@@ -694,8 +800,10 @@
   document.addEventListener('keydown', e => {
     if (!player.meta || ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) && e.target.type !== 'range') return;
     if (e.key === ' ') { e.preventDefault(); player.toggle(); }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); e.shiftKey ? player.seekFrame(player.frameAt(player.now()) - Math.round(player.fps * 5)) : player.step(-1); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); e.shiftKey ? player.seekFrame(player.frameAt(player.now()) + Math.round(player.fps * 5)) : player.step(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); skip(-10); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); skip(10); }
+    else if (e.key === ',') player.step(-1);   // frame by frame
+    else if (e.key === '.') player.step(1);
     else if (e.key.toLowerCase() === 'm') $('muteBtn').click();
     else if (e.key.toLowerCase() === 'f') $('fsBtn').click();
   });
@@ -836,7 +944,7 @@
     note('Uploading 0%');
   }
 
-  $('prevBtn').innerHTML = ICONS.prev; $('nextBtn').innerHTML = ICONS.next; $('playBtn').innerHTML = ICONS.play;
+  $('prevBtn').innerHTML = ICONS.back10; $('nextBtn').innerHTML = ICONS.fwd10; $('playBtn').innerHTML = ICONS.play;
   updateMute(); updateFs();
   refresh();
 })();

@@ -24,11 +24,13 @@ splits it with ffmpeg and keeps it in a library you can play or delete.
   decoded; if the network falls behind, sound and picture pause together
   ("Buffering…") instead of drifting apart.
 - A JPEG sequence needs several times the bandwidth of a normal video (720p30
-  is roughly 10–15 Mbps). The player measures the connection; the next ~6 s
-  are fetched at a quality it surely carries, and the spare bandwidth fetches
-  frames further ahead (up to a minute) again at the best quality that can
-  arrive in time. Playback stays smooth and gets sharper as the buffer grows,
-  or while paused.
+  is roughly 10–15 Mbps). The player measures the connection (over the last
+  ~10 s and the last minute) and fetches in three layers: the next 3 s at a
+  quality it surely carries; the next 30 s at the quality the connection keeps
+  up with over the longer run, or with the smallest frames when less than 10 s
+  are left (a dead spot in mobile signal); then, with what is left, frames
+  further ahead again at better quality. Playback stays smooth and gets
+  sharper as the buffer grows, or while paused.
 - Uploaded files: ffmpeg reads any container and codec it knows (H.264,
   HEVC/10-bit, AV1, VP9, MPEG-2 …; AAC, AC-3, DTS, FLAC, Opus …). The track
   marked default is used for sound (folded to stereo). Subtitles in the file
@@ -36,8 +38,10 @@ splits it with ffmpeg and keeps it in a library you can play or delete.
   text ones need ffmpeg with libass, which Homebrew's has); choose "Subtitles:
   Off" to skip. HDR is tone-mapped to normal colours and non-square pixels
   (DVD rips) are made square.
-- Controls: play/pause (space), previous/next frame (← →, Shift for 5 s),
-  timeline, speed 0.25–2×, volume/mute (M), fullscreen (F).
+- Controls: play/pause (space), back/forward 10 s (← →), frame by frame (, .),
+  timeline, speed 0.25–2×, volume/mute (M), fullscreen (F). In fullscreen the
+  picture fills the screen and the controls float over it, hiding after 3 s
+  while playing; a tap or mouse move brings them back.
 
 ## Install on the Mac mini
 
