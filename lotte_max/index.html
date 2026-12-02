@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Lotto Max Stats</title>
+  <title>Lotto Max Pick</title>
   <style>
     :root {
       --bg: #f6f7fb; --panel: #ffffff; --border: #e2e5ee; --text: #1b2130; --muted: #667085;
@@ -72,7 +72,10 @@
     .topline .ball { width: 40px; height: 40px; font-size: 16px; }
     .topline .meta { font-size: 13px; color: var(--muted); flex: 1 1 220px; }
     .note { color: var(--muted); margin-top: 10px; }
-    @media (max-width: 600px) { .hero-head .toolbar, .hero-head .toolbar label { width: 100%; } .hero-head select#range { display: block; width: 100%; margin-top: 4px; } }
+    .bestline { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; }
+    .bestline .ball { width: 56px; height: 56px; font-size: 22px; margin: 0; background: var(--accent); color: #fff; }
+    @media (max-width: 600px) { .bestline { gap: 5px; } .bestline .ball { width: 38px; height: 38px; font-size: 16px; } }
+    .why td, .why th { padding: 5px 8px; }
     details.more { margin-top: 20px; }
     details.more > summary { cursor: pointer; font-weight: 600; padding: 12px 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; }
     details.more[open] > summary { margin-bottom: 0; }
@@ -80,31 +83,19 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>Lotto Max Top Picks</h1>
+  <h1>Lotto Max Pick</h1>
   <div class="muted" id="subtitle">Loading draw history...</div>
 
   <div class="panel hero">
-    <div class="hero-head">
-      <h2>Most frequent number combos</h2>
-      <div class="toolbar">
-        <label>Based on
-          <select id="range">
-            <option value="all" selected>All draws since 2009</option>
-            <option value="era52">Current game, 7 of 52 (since 2026-04-14)</option>
-            <option value="era50">7 of 50 era (2019-05-14 to 2026-04-13)</option>
-            <option value="era49">7 of 49 era (2009 to 2019-05-13)</option>
-            <option value="last100">Last 100 draws</option>
-            <option value="last300">Last 300 draws</option>
-          </select>
-        </label>
-        <label>Lines <select id="topCount"><option selected>5</option><option>10</option></select></label>
-      </div>
-    </div>
-    <div id="top"></div>
+    <h2>Pick for the next draw</h2>
+    <div id="best" class="bestline"></div>
+    <div id="why"></div>
     <div class="note small">
-      Each line starts from one of the pairs drawn together most often, then adds the numbers that have appeared
-      most often alongside it. Honest note: draws are random, so every line, these included, has the same
-      1 in 133,784,560 chance at the jackpot. Past frequency does not change that (see the backtest under More stats).
+      How it is chosen: every number gets a score from how often it was drawn compared with what chance predicts,
+      over all draws since 2009 (50%), the last 300 draws (30%) and the current 7 of 52 game (20%). The line then
+      favours numbers that were drawn together unusually often as pairs and triples. The 7 numbers with the best
+      combined score win. Honest note: draws are random, so this line has the same 1 in 133,784,560 jackpot
+      chance as any other. The backtest under More stats shows frequency methods do not beat random picks.
     </div>
   </div>
 
@@ -113,6 +104,16 @@
 
   <div class="panel">
     <div class="toolbar">
+      <label>Draws to analyse
+        <select id="range">
+          <option value="all" selected>All draws since 2009</option>
+          <option value="era52">Current game, 7 of 52 (since 2026-04-14)</option>
+          <option value="era50">7 of 50 era (2019-05-14 to 2026-04-13)</option>
+          <option value="era49">7 of 49 era (2009 to 2019-05-13)</option>
+          <option value="last100">Last 100 draws</option>
+          <option value="last300">Last 300 draws</option>
+        </select>
+      </label>
       <label><input type="checkbox" id="withBonus" /> Count bonus number too</label>
     </div>
     <div class="stats" id="stats"></div>
@@ -327,67 +328,119 @@ function render() {
     `<tr><td colspan="2" class="muted small">A typical triple is expected about ${expTri.toFixed(2)} times. There are ${choose(a.maxPool, 3).toLocaleString()} possible triples.</td></tr>`;
 
   renderHistory();
-  renderTop(a);
 }
 
-// ---------- Top combos (headline) ----------
-// Deterministic: line k starts from the most common pair whose numbers are not used yet,
-// then greedily adds the number with the strongest pair history with the line so far.
-// Numbers already used in earlier lines get a penalty so the lines are not near-copies.
-function genTopLines(a, pool, count) {
-  const usage = new Array(pool + 1).fill(0);
-  const pairList = topEntries(a.pairs, 5000).map(([k, c]) => [splitKey(k, 2), c]).filter(([[x, y]]) => y <= pool);
-  const out = [], seen = new Set(), triedStarts = new Set();
-  const build = startPair => {
-    const chosen = startPair.slice();
-    while (chosen.length < 7) {
+// ---------- Best single line (headline) ----------
+// Combines several signals into one deterministic line for the current 7 of 52 game.
+const WINDOWS = [
+  { key: 'all', label: 'All draws', weight: 0.5, pick: () => draws },
+  { key: 'recent', label: 'Last 300', weight: 0.3, pick: () => draws.slice(-300) },
+  { key: 'era52', label: 'Current game', weight: 0.2, pick: () => draws.filter(d => d.pool === 52) },
+];
+
+function numberStats(list) {
+  const cnt = new Array(CURRENT_POOL + 1).fill(0), exp = new Array(CURRENT_POOL + 1).fill(0), vr = new Array(CURRENT_POOL + 1).fill(0);
+  for (const d of list) {
+    const p = 7 / d.pool;
+    for (const n of d.nums) cnt[n]++;
+    for (let n = 1; n <= d.pool; n++) { exp[n] += p; vr[n] += p * (1 - p); }
+  }
+  const z = cnt.map((c, n) => vr[n] ? (c - exp[n]) / Math.sqrt(vr[n]) : 0);
+  return { cnt, exp, z };
+}
+
+function computeBestLine() {
+  const P = CURRENT_POOL;
+  const win = WINDOWS.map(w => ({ ...w, st: numberStats(w.pick()) }));
+  const single = new Array(P + 1).fill(0);
+  for (let n = 1; n <= P; n++) single[n] = win.reduce((s, w) => s + w.weight * w.st.z[n], 0);
+
+  // Pair and triple counts over all draws, with pair z-scores against each pair's own expectation.
+  const pc = new Map(), pe = new Map(), tc = new Map();
+  for (const d of draws) {
+    const ns = d.nums.slice().sort((x, y) => x - y);
+    for (let i = 0; i < 7; i++) for (let j = i + 1; j < 7; j++) {
+      const k = ns[i] * 100 + ns[j];
+      pc.set(k, (pc.get(k) || 0) + 1);
+      for (let m = j + 1; m < 7; m++) { const t = k * 100 + ns[m]; tc.set(t, (tc.get(t) || 0) + 1); }
+    }
+  }
+  const pairExpPerPool = { 49: 21 / choose(49, 2), 50: 21 / choose(50, 2), 52: 21 / choose(52, 2) };
+  const poolDraws = { 49: 0, 50: 0, 52: 0 };
+  draws.forEach(d => poolDraws[d.pool]++);
+  const pairZ = (x, y) => {
+    const hi = Math.max(x, y), lo = Math.min(x, y);
+    let e = 0;
+    for (const pool of [49, 50, 52]) if (hi <= pool) e += poolDraws[pool] * pairExpPerPool[pool];
+    return e ? ((pc.get(lo * 100 + hi) || 0) - e) / Math.sqrt(e) : 0;
+  };
+  const pz = [];
+  for (let x = 1; x <= P; x++) { pz[x] = []; for (let y = 1; y <= P; y++) pz[x][y] = x === y ? 0 : pairZ(x, y); }
+  const triCount = (x, y, z) => { const t = [x, y, z].sort((a, b) => a - b); return tc.get(t[0] * 10000 + t[1] * 100 + t[2]) || 0; };
+
+  const score = line => {
+    let s = 0;
+    const L = line.length;
+    for (let i = 0; i < L; i++) {
+      s += single[line[i]];
+      for (let j = i + 1; j < L; j++) {
+        s += pz[line[i]][line[j]] / 3;
+        for (let m = j + 1; m < L; m++) s += triCount(line[i], line[j], line[m]) * 0.15;
+      }
+    }
+    return s;
+  };
+
+  // Greedy build from the strongest starting pairs, then improve by single-number swaps.
+  const starts = [];
+  for (let x = 1; x <= P; x++) for (let y = x + 1; y <= P; y++) starts.push([x, y, single[x] + single[y] + pz[x][y]]);
+  starts.sort((a, b) => b[2] - a[2]);
+  let best = null, bestScore = -Infinity;
+  for (const [x, y] of starts.slice(0, 40)) {
+    let line = [x, y];
+    while (line.length < 7) {
       let bn = -1, bs = -Infinity;
-      for (let n = 1; n <= pool; n++) {
-        if (chosen.includes(n)) continue;
-        let sc = 0;
-        for (const c of chosen) sc += pairCount(a, n, c);
-        sc += (a.single[n] || 0) / 1000 - usage[n] * 12;
+      for (let n = 1; n <= P; n++) {
+        if (line.includes(n)) continue;
+        const sc = score(line.concat([n]));
         if (sc > bs) { bs = sc; bn = n; }
       }
-      chosen.push(bn);
+      line.push(bn);
     }
-    return chosen.slice().sort((x, y) => x - y);
-  };
-  for (let k = 0; k < count; k++) {
-    // Prefer pairs whose numbers are unused, then the least-used; skip lines already produced.
-    const order = pairList.filter(([sp]) => !triedStarts.has(sp.join('-')))
-      .map((p, idx) => [p, usage[p[0][0]] + usage[p[0][1]], idx])
-      .sort((p, q) => p[1] - q[1] || p[2] - q[2]).map(x => x[0]);
-    let pick = null;
-    for (const [sp, c] of order) {
-      triedStarts.add(sp.join('-'));
-      const nums = build(sp);
-      if (!seen.has(nums.join('-'))) { pick = [sp, c, nums]; break; }
+    let improved = true;
+    while (improved) {
+      improved = false;
+      const cur = score(line);
+      outer: for (let i = 0; i < 7; i++) for (let n = 1; n <= P; n++) {
+        if (line.includes(n)) continue;
+        const cand = line.slice(); cand[i] = n;
+        if (score(cand) > cur + 1e-9) { line = cand; improved = true; break outer; }
+      }
     }
-    if (!pick) break;
-    const [startPair, startCount, nums] = pick;
-    seen.add(nums.join('-'));
-    nums.forEach(n => usage[n]++);
-    let pairSum = 0, tripleHits = 0;
-    for (let i = 0; i < 7; i++) for (let j = i + 1; j < 7; j++) {
-      pairSum += pairCount(a, nums[i], nums[j]);
-      for (let m = j + 1; m < 7; m++) tripleHits += a.triples.get(nums[i] * 10000 + nums[j] * 100 + nums[m]) ? 1 : 0;
-    }
-    const key = nums.join('-');
-    const repeat = draws.find(d => d.nums.slice().sort((x, y) => x - y).join('-') === key);
-    out.push({ nums, startPair, startCount, pairSum, tripleHits, repeat: repeat ? repeat.date : null });
+    const sc = score(line);
+    if (sc > bestScore) { bestScore = sc; best = line.slice().sort((a, b) => a - b); }
   }
-  return out;
+
+  let strongest = null, triSeen = 0;
+  for (let i = 0; i < 7; i++) for (let j = i + 1; j < 7; j++) {
+    const c = pc.get(best[i] * 100 + best[j]) || 0;
+    if (!strongest || c > strongest[2]) strongest = [best[i], best[j], c];
+    for (let m = j + 1; m < 7; m++) if (triCount(best[i], best[j], best[m])) triSeen++;
+  }
+  return { nums: best, win, single, strongest, triSeen };
 }
 
-function renderTop(a) {
-  const lines = genTopLines(a, CURRENT_POOL, +$('topCount').value);
-  $('top').innerHTML = lines.map((l, i) => `<div class="topline">
-      <span class="rank">${i + 1}</span>
-      <span class="balls">${l.nums.map(n => ball(n)).join('')}</span>
-      <span class="meta">Built on pair ${l.startPair.join(' + ')} (drawn together ${l.startCount}x).
-        Its 21 pairs were drawn together ${l.pairSum} times in total; ${l.tripleHits} of its 35 triples have appeared before.${l.repeat ? ` Same 7 numbers as the ${l.repeat} draw.` : ''}</span>
-    </div>`).join('');
+function renderBest() {
+  const r = computeBestLine();
+  $('best').innerHTML = r.nums.map(n => ball(n)).join('');
+  const rank = new Array(CURRENT_POOL + 1);
+  [...Array(CURRENT_POOL).keys()].map(i => i + 1).sort((x, y) => r.single[y] - r.single[x]).forEach((n, i) => rank[n] = i + 1);
+  const head = '<tr><th>Number</th>' + r.win.map(w => `<th>${w.label}<br><span class="muted small">drawn / expected</span></th>`).join('') + '<th>Overall rank</th></tr>';
+  const rows = r.nums.map(n => '<tr><td>' + ball(n) + '</td>' +
+    r.win.map(w => `<td class="${w.st.cnt[n] >= w.st.exp[n] ? 'hot-t' : 'cold-t'}">${w.st.cnt[n]} / ${w.st.exp[n].toFixed(1)}</td>`).join('') +
+    `<td>${rank[n]} of ${CURRENT_POOL}</td></tr>`).join('');
+  $('why').innerHTML = `<div class="scroll"><table class="why">${head}${rows}</table></div>
+    <div class="muted small" style="margin-top:6px">Strongest pair inside: ${r.strongest[0]} + ${r.strongest[1]} (drawn together ${r.strongest[2]} times). ${r.triSeen} of its 35 triples have come up in past draws.</div>`;
 }
 
 // ---------- Pick generators ----------
@@ -525,13 +578,13 @@ async function load() {
   const raw = await res.json();
   draws = raw.map(r => ({ date: r.drawDate, nums: r.numbers.map(Number), bonus: Number(r.bonus), pool: poolFor(r.drawDate) }))
     .sort((x, y) => x.date < y.date ? -1 : 1);
-  $('subtitle').textContent = `${draws.length} draws from ${draws[0].date} to ${draws[draws.length - 1].date}. The number combos that came up most often, with full stats below.`;
+  $('subtitle').textContent = `${draws.length} draws from ${draws[0].date} to ${draws[draws.length - 1].date}. One pick built from every frequency signal, with full stats below.`;
   $('footer').textContent = 'Data: official BCLC Lotto Max history file. Run update_data.py to refresh results.json.';
   render();
   generate();
+  renderBest();
 }
 
-$('topCount').addEventListener('change', () => renderTop(analyse(selected, true)));
 ['range', 'withBonus'].forEach(id => $(id).addEventListener('change', () => { render(); generate(); }));
 $('gen').addEventListener('click', generate);
 $('bt').addEventListener('click', backtest);
