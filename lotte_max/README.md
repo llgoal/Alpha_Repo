@@ -1,6 +1,7 @@
 # Lotto Max Stats
 
-A single-page app that loads every Lotto Max draw since the first one (2009-09-25) and shows:
+A single-page app that loads every Lotto Max draw since the first one (2009-09-25). The top of the page shows the
+number combos built from the pairs drawn together most often; everything else sits under "More stats and tools":
 
 - how often each number was drawn (bar chart, top 20, "overdue" list)
 - the most common pairs and triples

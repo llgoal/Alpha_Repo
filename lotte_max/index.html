@@ -62,32 +62,57 @@
     .hot-t { color: var(--hot); font-weight: 600; }
     .cold-t { color: var(--cold); font-weight: 600; }
     .nums { font-variant-numeric: tabular-nums; }
+    .hero { border: 2px solid var(--accent); }
+    .hero-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 8px; }
+    .hero-head h2 { margin: 0; }
+    .topline { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .topline:last-child { border-bottom: 0; }
+    .topline .rank { font-weight: 700; color: var(--muted); width: 22px; }
+    .topline .balls { display: flex; flex-wrap: wrap; }
+    .topline .ball { width: 40px; height: 40px; font-size: 16px; }
+    .topline .meta { font-size: 13px; color: var(--muted); flex: 1 1 220px; }
+    .note { color: var(--muted); margin-top: 10px; }
+    @media (max-width: 600px) { .hero-head .toolbar, .hero-head .toolbar label { width: 100%; } .hero-head select#range { display: block; width: 100%; margin-top: 4px; } }
+    details.more { margin-top: 20px; }
+    details.more > summary { cursor: pointer; font-weight: 600; padding: 12px 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; }
+    details.more[open] > summary { margin-bottom: 0; }
   </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>Lotto Max Stats</h1>
+  <h1>Lotto Max Top Picks</h1>
   <div class="muted" id="subtitle">Loading draw history...</div>
 
-  <div class="warn">
-    <b>Read this first:</b> every Lotto Max draw is random and independent. A number that came up often in the past
-    is not more likely to come up next time. The "predicted" lines below are built from past frequencies because that
-    was the request, but the backtest panel shows they do no better than random picks. Treat this as a fun stats toy,
-    not a strategy.
+  <div class="panel hero">
+    <div class="hero-head">
+      <h2>Most frequent number combos</h2>
+      <div class="toolbar">
+        <label>Based on
+          <select id="range">
+            <option value="all" selected>All draws since 2009</option>
+            <option value="era52">Current game, 7 of 52 (since 2026-04-14)</option>
+            <option value="era50">7 of 50 era (2019-05-14 to 2026-04-13)</option>
+            <option value="era49">7 of 49 era (2009 to 2019-05-13)</option>
+            <option value="last100">Last 100 draws</option>
+            <option value="last300">Last 300 draws</option>
+          </select>
+        </label>
+        <label>Lines <select id="topCount"><option selected>5</option><option>10</option></select></label>
+      </div>
+    </div>
+    <div id="top"></div>
+    <div class="note small">
+      Each line starts from one of the pairs drawn together most often, then adds the numbers that have appeared
+      most often alongside it. Honest note: draws are random, so every line, these included, has the same
+      1 in 133,784,560 chance at the jackpot. Past frequency does not change that (see the backtest under More stats).
+    </div>
   </div>
+
+  <details class="more">
+    <summary>More stats and tools</summary>
 
   <div class="panel">
     <div class="toolbar">
-      <label>Draws to analyse
-        <select id="range">
-          <option value="era52">Current game, 7 of 52 (since 2026-04-14)</option>
-          <option value="era50">7 of 50 era (2019-05-14 to 2026-04-13)</option>
-          <option value="era49">7 of 49 era (2009 to 2019-05-13)</option>
-          <option value="all" selected>All draws since 2009</option>
-          <option value="last100">Last 100 draws</option>
-          <option value="last300">Last 300 draws</option>
-        </select>
-      </label>
       <label><input type="checkbox" id="withBonus" /> Count bonus number too</label>
     </div>
     <div class="stats" id="stats"></div>
@@ -160,6 +185,8 @@
     <div class="toolbar"><input id="search" placeholder="Filter by date or number..." /></div>
     <div class="scroll" style="margin-top:10px"><table id="history"></table></div>
   </div>
+
+  </details>
 
   <div class="muted small" style="margin-top:16px" id="footer"></div>
 </div>
@@ -300,6 +327,67 @@ function render() {
     `<tr><td colspan="2" class="muted small">A typical triple is expected about ${expTri.toFixed(2)} times. There are ${choose(a.maxPool, 3).toLocaleString()} possible triples.</td></tr>`;
 
   renderHistory();
+  renderTop(a);
+}
+
+// ---------- Top combos (headline) ----------
+// Deterministic: line k starts from the most common pair whose numbers are not used yet,
+// then greedily adds the number with the strongest pair history with the line so far.
+// Numbers already used in earlier lines get a penalty so the lines are not near-copies.
+function genTopLines(a, pool, count) {
+  const usage = new Array(pool + 1).fill(0);
+  const pairList = topEntries(a.pairs, 5000).map(([k, c]) => [splitKey(k, 2), c]).filter(([[x, y]]) => y <= pool);
+  const out = [], seen = new Set(), triedStarts = new Set();
+  const build = startPair => {
+    const chosen = startPair.slice();
+    while (chosen.length < 7) {
+      let bn = -1, bs = -Infinity;
+      for (let n = 1; n <= pool; n++) {
+        if (chosen.includes(n)) continue;
+        let sc = 0;
+        for (const c of chosen) sc += pairCount(a, n, c);
+        sc += (a.single[n] || 0) / 1000 - usage[n] * 12;
+        if (sc > bs) { bs = sc; bn = n; }
+      }
+      chosen.push(bn);
+    }
+    return chosen.slice().sort((x, y) => x - y);
+  };
+  for (let k = 0; k < count; k++) {
+    // Prefer pairs whose numbers are unused, then the least-used; skip lines already produced.
+    const order = pairList.filter(([sp]) => !triedStarts.has(sp.join('-')))
+      .map((p, idx) => [p, usage[p[0][0]] + usage[p[0][1]], idx])
+      .sort((p, q) => p[1] - q[1] || p[2] - q[2]).map(x => x[0]);
+    let pick = null;
+    for (const [sp, c] of order) {
+      triedStarts.add(sp.join('-'));
+      const nums = build(sp);
+      if (!seen.has(nums.join('-'))) { pick = [sp, c, nums]; break; }
+    }
+    if (!pick) break;
+    const [startPair, startCount, nums] = pick;
+    seen.add(nums.join('-'));
+    nums.forEach(n => usage[n]++);
+    let pairSum = 0, tripleHits = 0;
+    for (let i = 0; i < 7; i++) for (let j = i + 1; j < 7; j++) {
+      pairSum += pairCount(a, nums[i], nums[j]);
+      for (let m = j + 1; m < 7; m++) tripleHits += a.triples.get(nums[i] * 10000 + nums[j] * 100 + nums[m]) ? 1 : 0;
+    }
+    const key = nums.join('-');
+    const repeat = draws.find(d => d.nums.slice().sort((x, y) => x - y).join('-') === key);
+    out.push({ nums, startPair, startCount, pairSum, tripleHits, repeat: repeat ? repeat.date : null });
+  }
+  return out;
+}
+
+function renderTop(a) {
+  const lines = genTopLines(a, CURRENT_POOL, +$('topCount').value);
+  $('top').innerHTML = lines.map((l, i) => `<div class="topline">
+      <span class="rank">${i + 1}</span>
+      <span class="balls">${l.nums.map(n => ball(n)).join('')}</span>
+      <span class="meta">Built on pair ${l.startPair.join(' + ')} (drawn together ${l.startCount}x).
+        Its 21 pairs were drawn together ${l.pairSum} times in total; ${l.tripleHits} of its 35 triples have appeared before.${l.repeat ? ` Same 7 numbers as the ${l.repeat} draw.` : ''}</span>
+    </div>`).join('');
 }
 
 // ---------- Pick generators ----------
@@ -437,12 +525,13 @@ async function load() {
   const raw = await res.json();
   draws = raw.map(r => ({ date: r.drawDate, nums: r.numbers.map(Number), bonus: Number(r.bonus), pool: poolFor(r.drawDate) }))
     .sort((x, y) => x.date < y.date ? -1 : 1);
-  $('subtitle').textContent = `${draws.length} draws from ${draws[0].date} to ${draws[draws.length - 1].date}. Which numbers and combos came up most, plus some "predicted" lines.`;
+  $('subtitle').textContent = `${draws.length} draws from ${draws[0].date} to ${draws[draws.length - 1].date}. The number combos that came up most often, with full stats below.`;
   $('footer').textContent = 'Data: official BCLC Lotto Max history file. Run update_data.py to refresh results.json.';
   render();
   generate();
 }
 
+$('topCount').addEventListener('change', () => renderTop(analyse(selected, true)));
 ['range', 'withBonus'].forEach(id => $(id).addEventListener('change', () => { render(); generate(); }));
 $('gen').addEventListener('click', generate);
 $('bt').addEventListener('click', backtest);
