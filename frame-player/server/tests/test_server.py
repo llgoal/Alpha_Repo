@@ -42,7 +42,8 @@ class ServerTest(unittest.TestCase):
                         'echo \'{"title": "Fake title"}\' > source.info.json\n' % cls.video)
         fake.chmod(0o755)
         cls.port = free_port()
-        env = dict(os.environ, FRAMESTUDIO_HOME=str(cls.tmp / 'home'), FRAMESTUDIO_YTDLP=str(fake))
+        env = dict(os.environ, FRAMESTUDIO_HOME=str(cls.tmp / 'home'), FRAMESTUDIO_YTDLP=str(fake),
+                   FRAMESTUDIO_TEST_ANY_LINK='1')
         cls.proc = subprocess.Popen([sys.executable, str(SERVER), '--port', str(cls.port), '--host', '127.0.0.1'],
                                     env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(50):
@@ -59,8 +60,8 @@ class ServerTest(unittest.TestCase):
         cls.proc.wait()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def req(self, path, data=None, method=None, key=True, raw=False):
-        headers = {'X-Frame-Key': self.key} if key else {}
+    def req(self, path, data=None, method=None, key=True, raw=False, headers=None):
+        headers = dict(headers or {}, **({'X-Frame-Key': self.key} if key else {}))
         if isinstance(data, dict):
             data = json.dumps(data).encode()
             headers['Content-Type'] = 'application/json'
@@ -159,8 +160,48 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((code, body.get('key')), (200, self.key))
         self.assertEqual(self.req('/api/login', {'pin': '00000000' if pin != '00000000' else '1'}, key=False)[0], 403)
 
+    def test_wrong_pins_lock_out_only_their_source(self):
+        pin = (self.tmp / 'home' / 'pin').read_text().strip()
+        wrong = '00000000' if pin != '00000000' else '11111111'
+        stranger = {'X-Forwarded-For': '203.0.113.7'}
+        for _ in range(10):
+            self.assertEqual(self.req('/api/login', {'pin': wrong}, key=False, headers=stranger)[0], 403)
+        self.assertEqual(self.req('/api/login', {'pin': pin}, key=False, headers=stranger)[0], 429)
+        code, body = self.req('/api/login', {'pin': pin}, key=False, headers={'X-Forwarded-For': '198.51.100.9'})
+        self.assertEqual((code, body.get('key')), (200, self.key))
+
+    def test_upload_must_be_a_video_file(self):
+        playlist = b'#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///etc/hosts\n#EXT-X-ENDLIST\n'
+        self.assertEqual(self.req('/api/upload?name=x.m3u8', playlist)[0], 400)
+        # The same playlist renamed to .mp4 gets in but is refused before ffmpeg reads it.
+        code, m = self.req('/api/upload?name=x.mp4', playlist)
+        self.assertEqual(code, 200)
+        m = self.wait(m['id'])
+        self.assertEqual(m['status'], 'error')
+        self.assertEqual(m['frames'], 0)
+
     def test_bad_link_rejected(self):
         self.assertEqual(self.req('/api/videos', {'url': 'notaurl'})[0], 400)
+
+
+class LinkCheckTest(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(SERVER.parent))
+        import server
+        self.server = server
+
+    def check(self, url, *addrs):
+        fake = lambda host, port: [(0, 0, 0, '', (a, 0)) for a in addrs]
+        return self.server.public_host(url, resolve=fake)
+
+    def test_public_and_private_hosts(self):
+        self.assertTrue(self.check('https://youtu.be/x', '142.250.80.46'))
+        self.assertTrue(self.check('https://youtu.be/x', '2607:f8b0:4004:c1b::5d'))
+        for addr in ('192.168.1.1', '10.0.0.5', '172.16.3.4', '127.0.0.1', '100.101.102.103',
+                     '169.254.169.254', '::1', 'fe80::1', 'fd00::1', '::ffff:192.168.1.1', '0.0.0.0'):
+            self.assertFalse(self.check('http://router/', addr), addr)
+        self.assertFalse(self.check('http://mixed/', '142.250.80.46', '192.168.1.1'))
+        self.assertFalse(self.check('http:///nohost'))
 
 
 if __name__ == '__main__':

@@ -21,12 +21,14 @@ the player once as <url>/#key=<key> and it remembers it, or type the 8-digit
 PIN from ~/.framestudio/pin on the page (POST /api/login trades it for the key).
 """
 import argparse
+import ipaddress
 import json
 import os
 import re
 import secrets
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -44,6 +46,12 @@ FPS_CHOICES = (0, 12, 15, 24, 25, 30, 48, 50, 60)   # 0 = the video's own rate
 HEIGHT_CHOICES = (0, 360, 480, 720, 1080)            # 0 = the video's own size
 ID_RE = re.compile(r'^[a-f0-9]{12}$')
 FRAME_RE = re.compile(r'^\d{6}\.jpg$')
+# Uploads must be ordinary video files. Playlists and lists of other files
+# (HLS, concat, ...) could make ffmpeg read other files on this Mac.
+VIDEO_EXTS = ('.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi', '.ts', '.mts', '.m2ts',
+              '.flv', '.wmv', '.mpg', '.mpeg', '.3gp', '.ogv')
+SAFE_FORMATS = ('mov', 'mp4', 'm4a', '3gp', '3g2', 'mj2', 'matroska', 'webm', 'avi', 'mpegts',
+                'flv', 'asf', 'mpeg', 'mpegvideo', 'ogg', 'h264', 'hevc')
 
 
 def tool(name, env):
@@ -233,7 +241,8 @@ class Jobs:
 
 
 def probe(path):
-    out = subprocess.run([FFPROBE, '-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', str(path)],
+    out = subprocess.run([FFPROBE, '-v', 'error', '-protocol_whitelist', 'file',
+                          '-print_format', 'json', '-show_streams', '-show_format', str(path)],
                          capture_output=True, text=True, timeout=120)
     if out.returncode != 0:
         raise RuntimeError('Cannot read this video file: ' + out.stdout[-200:] + out.stderr[-300:])
@@ -258,6 +267,7 @@ def probe(path):
     sub = pick('subtitle', prefer_zh=True)
     if not video:
         raise RuntimeError('This file has no video picture')
+    container = str(info.get('format', {}).get('format_name') or '')
 
     def rate(s):
         try:
@@ -292,7 +302,15 @@ def probe(path):
         'sub': {'si': subs.index(sub), 'index': sub['index'], 'codec': sub.get('codec_name') or '',
                 'lang': (sub.get('tags') or {}).get('language') or ''} if sub else None,
         'videoStart': start(video), 'audioStart': start(audio) if audio else 0.0,
+        'container': container,
     }
+
+
+def check_container(info):
+    """Refuse anything that is not a plain video file (see SAFE_FORMATS)."""
+    names = [n for n in info.get('container', '').split(',') if n]
+    if not names or any(n not in SAFE_FORMATS for n in names):
+        raise RuntimeError('This is not a supported video file (%s)' % (info.get('container') or 'unknown'))
 
 
 def download(vid, url, jobs):
@@ -300,6 +318,8 @@ def download(vid, url, jobs):
     meta = read_meta(vid)
     h = meta.get('requestHeight') or 0
     fmt = ('bv*[height<=%d]+ba/b[height<=%d]/bv*+ba/b' % (h, h)) if h else 'bv*+ba/b'
+    if Handler.check_links and not public_host(url):
+        raise RuntimeError('Links to home-network or private addresses are not allowed')
     update_meta(vid, status='downloading', stage='Downloading', progress=0)
     pct = re.compile(r'\[download\]\s+([\d.]+)%')
     last = [0.0]
@@ -348,6 +368,7 @@ def extract(vid, src, jobs):
     d = vdir(vid)
     meta = read_meta(vid)
     info = probe(src)
+    check_container(info)
     fps = meta.get('requestFps') or round(info['fps'], 3)
     fps = max(1.0, min(120.0, float(fps)))
     want_h = meta.get('requestHeight') or 0
@@ -382,7 +403,7 @@ def extract(vid, src, jobs):
         graph = v_in + ','.join(pre + post) + '[v]'
     update_meta(vid, status='processing', stage='Splitting frames', progress=0, duration=info['duration'],
                 hasAudio=info['hasAudio'], subtitles=(sub['lang'] or 'yes') if sub else '')
-    cmd = [FFMPEG, '-hide_banner', '-nostdin', '-y', '-i', src.name,
+    cmd = [FFMPEG, '-hide_banner', '-nostdin', '-y', '-protocol_whitelist', 'file', '-i', src.name,
            '-filter_complex', graph, '-map', '[v]', '-q:v', '5', '-start_number', '1', str(frames_dir / '%06d.jpg')]
     if info['hasAudio']:
         # Stereo AAC: every browser plays it, and 5.1 tracks are folded down.
@@ -524,9 +545,39 @@ def valid_url(url):
     return u.scheme in ('http', 'https') and bool(u.netloc)
 
 
+def public_host(url, resolve=socket.getaddrinfo):
+    """True when every address the link's host resolves to is on the public
+    internet, so a link cannot make this Mac fetch pages from the home network
+    (router, printers, other computers) or from itself."""
+    try:
+        host = urlparse(url).hostname
+        if not host:
+            return False
+        addrs = {a[4][0] for a in resolve(host, None)}
+    except (ValueError, OSError):
+        return False
+    if not addrs:
+        return False
+    for a in addrs:
+        try:
+            ip = ipaddress.ip_address(a.split('%')[0])
+        except ValueError:
+            return False
+        if getattr(ip, 'ipv4_mapped', None):
+            ip = ip.ipv4_mapped
+        if not ip.is_global or ip.is_multicast:
+            return False
+    return True
+
+
 class Handler(SimpleHTTPRequestHandler):
     key = ''
     protocol_version = 'HTTP/1.1'
+    # Only the automated tests turn this off (they use made-up links).
+    check_links = os.environ.get('FRAMESTUDIO_TEST_ANY_LINK') != '1'
+
+    def public_link(self, url):
+        return not self.check_links or public_host(url)
 
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(APP_DIR), **kw)
@@ -670,22 +721,55 @@ class Handler(SimpleHTTPRequestHandler):
             return {}
 
     pin = ''
-    fails = []            # times of wrong PINs, for the lockout
+    fails = {}            # source -> times of its wrong PINs, for the lockout
+    all_fails = []        # wrong PINs from every source together
     fail_lock = threading.Lock()
+    SOURCE_LIMIT = (10, 900)     # 10 wrong PINs per source in 15 minutes
+    TOTAL_LIMIT = (100, 3600)    # 100 wrong PINs from everyone in an hour
+
+    def source(self):
+        """Who is asking. Through Tailscale Funnel/Serve every request comes
+        from this Mac, and the real address is the last X-Forwarded-For entry
+        (added by Tailscale, so it cannot be faked by the client). IPv6
+        addresses are grouped by /64, since one home gets a whole /64."""
+        addr = self.client_address[0]
+        if addr in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):
+            fwd = [a.strip() for a in (self.headers.get('X-Forwarded-For') or '').split(',') if a.strip()]
+            if fwd:
+                addr = fwd[-1]
+        try:
+            ip = ipaddress.ip_address(addr.split('%')[0])
+        except ValueError:
+            return addr
+        if ip.version == 6 and not getattr(ip, 'ipv4_mapped', None):
+            return str(ipaddress.ip_network('%s/64' % ip, strict=False))
+        return str(getattr(ip, 'ipv4_mapped', None) or ip)
 
     def login(self):
-        """POST /api/login {"pin"} -> {"key"}. After 10 wrong PINs within
-        15 minutes every attempt is refused until the window passes."""
+        """POST /api/login {"pin"} -> {"key"}. A source that gets the PIN wrong
+        10 times within 15 minutes is refused until its window passes, so a
+        stranger guessing cannot lock out everyone else. A guesser using many
+        addresses still hits the overall cap of 100 wrong PINs an hour."""
         body = self.read_json()
         now = time.time()
+        src = self.source()
         with Handler.fail_lock:
-            Handler.fails[:] = [t for t in Handler.fails if now - t < 900]
-            if len(Handler.fails) >= 10:
+            for k in list(Handler.fails):
+                Handler.fails[k] = [t for t in Handler.fails[k] if now - t < Handler.SOURCE_LIMIT[1]]
+                if not Handler.fails[k]:
+                    del Handler.fails[k]
+            Handler.all_fails[:] = [t for t in Handler.all_fails if now - t < Handler.TOTAL_LIMIT[1]]
+            if len(Handler.fails.get(src, [])) >= Handler.SOURCE_LIMIT[0]:
                 return self.send_json(429, {'ok': False, 'error': 'Too many wrong PINs; try again in 15 minutes'})
+            if len(Handler.all_fails) >= Handler.TOTAL_LIMIT[0]:
+                return self.send_json(429, {'ok': False, 'error': 'Too many wrong PINs; try again later'})
             pin = re.sub(r'\D', '', str(body.get('pin') or ''))
             if self.pin and secrets.compare_digest(pin, self.pin):
+                Handler.fails.pop(src, None)
                 return self.send_json(200, {'ok': True, 'key': self.key})
-            Handler.fails.append(now)
+            Handler.fails.setdefault(src, []).append(now)
+            Handler.all_fails.append(now)
+        sys.stderr.write('%s wrong PIN from %s\n' % (time.strftime('%H:%M:%S'), src))
         time.sleep(1)
         return self.send_json(403, {'ok': False, 'error': 'pin'})
 
@@ -702,6 +786,8 @@ class Handler(SimpleHTTPRequestHandler):
             url = str(body.get('url') or '').strip()
             if not valid_url(url):
                 return self.send_json(400, {'ok': False, 'error': 'Please enter a valid http(s) link'})
+            if not self.public_link(url):
+                return self.send_json(400, {'ok': False, 'error': 'Links to home-network or private addresses are not allowed'})
             meta = new_video(title=url, source=url,
                              requestFps=clean_choice(body.get('fps'), FPS_CHOICES, 0),
                              requestHeight=clean_choice(body.get('height'), HEIGHT_CHOICES, 1080))
@@ -716,9 +802,10 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(507, {'ok': False, 'error': 'Not enough free disk space on the server (%.0f GB free)'
                                             % (free / 1024 ** 3)})
             name = unquote((q.get('name') or ['video'])[0])[:200]
-            ext = (Path(name).suffix.lower() or '.mp4')[:6]
-            if not re.match(r'^\.[a-z0-9]{1,5}$', ext):
-                ext = '.mp4'
+            ext = Path(name).suffix.lower() or '.mp4'
+            if ext not in VIDEO_EXTS:
+                self.close_connection = True   # the file itself is never read
+                return self.send_json(400, {'ok': False, 'error': 'Please upload a video file (%s)' % ', '.join(VIDEO_EXTS)})
             meta = new_video(title=Path(name).stem or 'Uploaded video', source='upload:' + name,
                              requestFps=clean_choice((q.get('fps') or [0])[0], FPS_CHOICES, 0),
                              requestHeight=clean_choice((q.get('height') or [1080])[0], HEIGHT_CHOICES, 1080),
