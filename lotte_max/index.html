@@ -3,83 +3,443 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Lotto Max Historical Results</title>
+  <title>Lotto Max Stats</title>
   <style>
-    :root { color-scheme: light dark; }
-    body { font-family: Arial, sans-serif; margin: 0; background:#0f172a; color:#e2e8f0; }
-    .wrap { max-width: 980px; margin: 0 auto; padding: 24px; }
-    h1 { margin: 0 0 8px; }
-    .muted { color:#94a3b8; margin-bottom: 20px; }
-    .toolbar { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
-    input { padding:10px 12px; border-radius:10px; border:1px solid #334155; background:#111827; color:#fff; min-width:220px; }
-    button { padding:10px 14px; border:0; border-radius:10px; background:#2563eb; color:#fff; cursor:pointer; }
-    .card { background:#111827; border:1px solid #1f2937; border-radius:14px; overflow:hidden; }
-    table { width:100%; border-collapse:collapse; }
-    th, td { padding:12px 14px; border-bottom:1px solid #1f2937; text-align:left; }
-    th { background:#0b1220; position:sticky; top:0; }
-    .nums { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing:1px; }
-    .footer { margin-top:16px; font-size:12px; color:#94a3b8; }
+    :root {
+      --bg: #f6f7fb; --panel: #ffffff; --border: #e2e5ee; --text: #1b2130; --muted: #667085;
+      --accent: #2563eb; --accent-soft: #dbe6ff; --hot: #dc2626; --cold: #0891b2;
+      --bar: #93b4f5; --bar-hot: #f08b8b; --bar-cold: #7fcbe0; --warn-bg: #fff7e6; --warn-border: #f3c26b;
+      --ball: #eef2ff; --ball-text: #1e3a8a;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0f1420; --panel: #161c2b; --border: #273049; --text: #e6e9f2; --muted: #98a2b3;
+        --accent: #6d9bff; --accent-soft: #1e2b4d; --hot: #f87171; --cold: #38bdf8;
+        --bar: #3e5d9e; --bar-hot: #a64848; --bar-cold: #2c7a91; --warn-bg: #2a2212; --warn-border: #7a5a1c;
+        --ball: #1e2b4d; --ball-text: #c7d6ff;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1 { margin: 0 0 4px; font-size: 26px; }
+    h2 { margin: 0 0 12px; font-size: 18px; }
+    .muted { color: var(--muted); }
+    .small { font-size: 13px; }
+    .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-top: 16px; }
+    .warn { background: var(--warn-bg); border: 1px solid var(--warn-border); border-radius: 12px; padding: 12px 14px; margin-top: 16px; font-size: 14px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    select, input, button { font: inherit; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); color: var(--text); }
+    button { background: var(--accent); color: #fff; border: 0; cursor: pointer; }
+    button.secondary { background: var(--accent-soft); color: var(--text); }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-top: 14px; }
+    .stat { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+    .stat b { display: block; font-size: 20px; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+    .chart { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 220px; padding-top: 8px; min-width: 560px; border-bottom: 1px solid var(--border); }
+    .chartwrap { overflow-x: auto; }
+    .chart .col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; min-width: 0; }
+    .chart .bar { width: 100%; background: var(--bar); border-radius: 3px 3px 0 0; }
+    .chart .bar.hot { background: var(--bar-hot); }
+    .chart .bar.cold { background: var(--bar-cold); }
+    .chart .lbl { font-size: 10px; color: var(--muted); margin-top: 2px; }
+    .chart .exp { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--muted); pointer-events: none; }
+    .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 8px; }
+    .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .ball { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; background: var(--ball); color: var(--ball-text); font-weight: 700; font-size: 13px; margin: 2px; font-variant-numeric: tabular-nums; }
+    .ball.bonus { background: transparent; border: 2px solid var(--ball-text); }
+    .pickline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--border); }
+    .pickline .tag { font-size: 12px; color: var(--muted); min-width: 64px; }
+    .scroll { max-height: 420px; overflow: auto; }
+    .panel { min-width: 0; }
+    select { max-width: 100%; }
+    label { max-width: 100%; }
+    .hot-t { color: var(--hot); font-weight: 600; }
+    .cold-t { color: var(--cold); font-weight: 600; }
+    .nums { font-variant-numeric: tabular-nums; }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <h1>Lotto Max Historical Winning Numbers</h1>
-    <div class="muted">Simple list of draw date and winning numbers.</div>
+<div class="wrap">
+  <h1>Lotto Max Stats</h1>
+  <div class="muted" id="subtitle">Loading draw history...</div>
 
-    <div class="toolbar">
-      <input id="search" placeholder="Filter by date or number..." />
-      <button id="reload">Reload data</button>
-    </div>
-
-    <div class="card">
-      <table>
-        <thead>
-          <tr>
-            <th style="width:220px">Draw Date</th>
-            <th>Winning Numbers</th>
-          </tr>
-        </thead>
-        <tbody id="rows"></tbody>
-      </table>
-    </div>
-    <div class="footer" id="status">Loading…</div>
+  <div class="warn">
+    <b>Read this first:</b> every Lotto Max draw is random and independent. A number that came up often in the past
+    is not more likely to come up next time. The "predicted" lines below are built from past frequencies because that
+    was the request, but the backtest panel shows they do no better than random picks. Treat this as a fun stats toy,
+    not a strategy.
   </div>
 
-  <script>
-    let allRows = [];
-    const rowsEl = document.getElementById('rows');
-    const statusEl = document.getElementById('status');
-    const searchEl = document.getElementById('search');
+  <div class="panel">
+    <div class="toolbar">
+      <label>Draws to analyse
+        <select id="range">
+          <option value="era52">Current game, 7 of 52 (since 2026-04-14)</option>
+          <option value="era50">7 of 50 era (2019-05-14 to 2026-04-13)</option>
+          <option value="era49">7 of 49 era (2009 to 2019-05-13)</option>
+          <option value="all" selected>All draws since 2009</option>
+          <option value="last100">Last 100 draws</option>
+          <option value="last300">Last 300 draws</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="withBonus" /> Count bonus number too</label>
+    </div>
+    <div class="stats" id="stats"></div>
+  </div>
 
-    function render(rows) {
-      rowsEl.innerHTML = rows.map(r => `
-        <tr>
-          <td>${r.drawDate}</td>
-          <td class="nums">${r.numbers.join(' ')}${r.bonus ? ` | Bonus ${r.bonus}` : ''}</td>
-        </tr>
-      `).join('');
-      statusEl.textContent = `${rows.length} draw(s)`;
+  <div class="panel">
+    <h2>How often each number was drawn</h2>
+    <div class="chartwrap"><div class="chart" id="chart"></div></div>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--bar-hot)"></span>Top 7 most drawn</span>
+      <span><span class="sw" style="background:var(--bar-cold)"></span>7 least drawn</span>
+      <span><span class="sw" style="background:transparent;border-top:2px dashed var(--muted);height:0"></span>Expected count if every number were equally likely</span>
+    </div>
+    <div class="muted small" id="spreadNote" style="margin-top:8px"></div>
+  </div>
+
+  <div class="grid2">
+    <div class="panel">
+      <h2>Most drawn numbers</h2>
+      <div class="scroll"><table id="singles"></table></div>
+    </div>
+    <div class="panel">
+      <h2>Most "overdue" numbers</h2>
+      <div class="muted small">Draws since each number last appeared. Being overdue does not make a number more likely.</div>
+      <div class="scroll"><table id="overdue"></table></div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="panel">
+      <h2>Most common pairs</h2>
+      <div class="scroll"><table id="pairs"></table></div>
+    </div>
+    <div class="panel">
+      <h2>Most common triples</h2>
+      <div class="scroll"><table id="triples"></table></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Generate "predicted" lines</h2>
+    <div class="toolbar">
+      <label>Method
+        <select id="method">
+          <option value="hot">Hot weighted: random, but frequent numbers get higher odds</option>
+          <option value="combo">Combo builder: start from a top pair, add numbers that pair well with it</option>
+          <option value="cold">Overdue: favour numbers that have not shown up for a while</option>
+          <option value="random">Pure random (for comparison)</option>
+        </select>
+      </label>
+      <label>Lines <select id="lines"><option>1</option><option>3</option><option selected>5</option><option>10</option></select></label>
+      <button id="gen">Generate</button>
+    </div>
+    <div class="muted small" style="margin-top:8px">Lines always use the current game (7 numbers from 1 to 52), with frequencies taken from the draws selected above.</div>
+    <div id="picks" style="margin-top:10px"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Backtest: would these methods have worked?</h2>
+    <div class="muted small">For each of the last N draws, every method makes one line using only the draws before it, then we count how many of the 7 main numbers it matched. Random luck alone gives 7 x 7 / pool size matches on average (about 0.98 for 7 of 50).</div>
+    <div class="toolbar" style="margin-top:10px">
+      <label>Draws to test <select id="btN"><option>100</option><option selected>300</option><option>600</option></select></label>
+      <button id="bt" class="secondary">Run backtest</button>
+    </div>
+    <div id="btOut" style="margin-top:10px"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Draw history</h2>
+    <div class="toolbar"><input id="search" placeholder="Filter by date or number..." /></div>
+    <div class="scroll" style="margin-top:10px"><table id="history"></table></div>
+  </div>
+
+  <div class="muted small" style="margin-top:16px" id="footer"></div>
+</div>
+
+<script>
+const ERA49_END = '2019-05-13';
+const ERA50_END = '2026-04-13';
+const CURRENT_POOL = 52;
+
+let draws = [];      // oldest first: {date, nums:[int], bonus:int, pool}
+let selected = [];   // draws in the chosen range, oldest first
+
+const $ = id => document.getElementById(id);
+
+function poolFor(date) {
+  if (date <= ERA49_END) return 49;
+  if (date <= ERA50_END) return 50;
+  return 52;
+}
+
+function choose(n, k) { let r = 1; for (let i = 0; i < k; i++) r = r * (n - i) / (i + 1); return r; }
+
+function pickRange() {
+  const v = $('range').value;
+  if (v === 'era52') return draws.filter(d => d.pool === 52);
+  if (v === 'era50') return draws.filter(d => d.pool === 50);
+  if (v === 'era49') return draws.filter(d => d.pool === 49);
+  if (v === 'last100') return draws.slice(-100);
+  if (v === 'last300') return draws.slice(-300);
+  return draws.slice();
+}
+
+function numsOf(d) { return $('withBonus').checked ? d.nums.concat([d.bonus]) : d.nums; }
+
+// Count singles, pairs, triples and last-seen index over a list of draws.
+function analyse(list, withCombos) {
+  const maxPool = Math.max(...list.map(d => d.pool), 1);
+  const single = new Array(maxPool + 1).fill(0);
+  const lastSeen = new Array(maxPool + 1).fill(-1);
+  const pairs = new Map(), triples = new Map();
+  list.forEach((d, idx) => {
+    const ns = numsOf(d).slice().sort((a, b) => a - b);
+    for (const n of ns) { single[n]++; lastSeen[n] = idx; }
+    if (!withCombos) return;
+    for (let i = 0; i < ns.length; i++) for (let j = i + 1; j < ns.length; j++) {
+      const p = ns[i] * 100 + ns[j];
+      pairs.set(p, (pairs.get(p) || 0) + 1);
+      for (let k = j + 1; k < ns.length; k++) {
+        const t = p * 100 + ns[k];
+        triples.set(t, (triples.get(t) || 0) + 1);
+      }
     }
+  });
+  return { maxPool, single, lastSeen, pairs, triples, total: list.length };
+}
 
-    async function loadData() {
-      statusEl.textContent = 'Loading…';
-      const res = await fetch('./results.json', { cache: 'no-store' });
-      allRows = await res.json();
-      render(allRows);
+function ball(n, bonus) { return `<span class="ball${bonus ? ' bonus' : ''}">${n}</span>`; }
+
+function topEntries(map, n) {
+  return [...map.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, n);
+}
+
+function splitKey(key, size) {
+  const out = [];
+  for (let i = 0; i < size; i++) { out.unshift(key % 100); key = Math.floor(key / 100); }
+  return out;
+}
+
+function render() {
+  selected = pickRange();
+  const a = analyse(selected, true);
+  const per = $('withBonus').checked ? 8 : 7;
+  const pools = [...new Set(selected.map(d => d.pool))];
+  const mixed = pools.length > 1;
+
+  // Expected count per number (sum over draws of per/pool).
+  const expected = selected.reduce((s, d) => s + per / d.pool, 0);
+  const sd = Math.sqrt(selected.reduce((s, d) => s + (per / d.pool) * (1 - per / d.pool), 0));
+
+  const ranked = [];
+  for (let n = 1; n <= a.maxPool; n++) ranked.push(n);
+  ranked.sort((x, y) => a.single[y] - a.single[x] || x - y);
+  const hot = new Set(ranked.slice(0, 7));
+  const cold = new Set(ranked.slice(-7));
+
+  $('stats').innerHTML = [
+    ['Draws analysed', a.total],
+    ['Date range', selected.length ? `${selected[0].date} to ${selected[selected.length - 1].date}` : '-'],
+    ['Number pool', mixed ? pools.sort().join(' / ') + ' (mixed)' : pools[0]],
+    ['Most drawn', `${ranked[0]} (${a.single[ranked[0]]}x)`],
+    ['Least drawn', `${ranked[ranked.length - 1]} (${a.single[ranked[ranked.length - 1]]}x)`],
+    ['Expected per number', expected.toFixed(1)],
+  ].map(([k, v]) => `<div class="stat"><span class="muted small">${k}</span><b>${v}</b></div>`).join('');
+
+  // Bar chart
+  const maxCount = Math.max(...a.single.slice(1), 1);
+  let html = '';
+  for (let n = 1; n <= a.maxPool; n++) {
+    const h = a.single[n] / maxCount * 100;
+    const cls = hot.has(n) ? 'hot' : cold.has(n) ? 'cold' : '';
+    html += `<div class="col" title="${n}: ${a.single[n]} times"><div class="bar ${cls}" style="height:${h}%"></div><div class="lbl">${n}</div></div>`;
+  }
+  const expPct = expected / maxCount * 100;
+  html += `<div class="exp" style="bottom:calc(${expPct}% * (220 - 8 - 16) / 220 + 16px)"></div>`;
+  $('chart').innerHTML = html;
+
+  const within = ranked.filter(n => Math.abs(a.single[n] - expected) <= 2 * sd).length;
+  $('spreadNote').textContent = mixed
+    ? 'Note: this range mixes games with different number pools, so numbers above 49 or 50 had fewer chances to be drawn.'
+    : `Pure chance would put about 95% of numbers within ${(2 * sd).toFixed(1)} of the expected count. Here ${within} of ${a.maxPool} are - the spread you see is what randomness normally looks like.`;
+
+  // Singles
+  $('singles').innerHTML = '<tr><th>#</th><th>Number</th><th>Times</th><th>vs expected</th></tr>' +
+    ranked.slice(0, 20).map((n, i) => `<tr><td>${i + 1}</td><td>${ball(n)}</td><td>${a.single[n]}</td><td class="${a.single[n] >= expected ? 'hot-t' : 'cold-t'}">${a.single[n] - expected >= 0 ? '+' : ''}${(a.single[n] - expected).toFixed(1)}</td></tr>`).join('');
+
+  // Overdue
+  const od = [];
+  for (let n = 1; n <= a.maxPool; n++) od.push([n, a.lastSeen[n] < 0 ? a.total : a.total - 1 - a.lastSeen[n]]);
+  od.sort((x, y) => y[1] - x[1] || x[0] - y[0]);
+  $('overdue').innerHTML = '<tr><th>Number</th><th>Draws since last seen</th></tr>' +
+    od.slice(0, 15).map(([n, g]) => `<tr><td>${ball(n)}</td><td>${g}</td></tr>`).join('');
+
+  // Pairs / triples
+  const expPair = selected.reduce((s, d) => s + choose(per, 2) / choose(d.pool, 2), 0);
+  const expTri = selected.reduce((s, d) => s + choose(per, 3) / choose(d.pool, 3), 0);
+  $('pairs').innerHTML = `<tr><th>Pair</th><th>Times</th></tr>` +
+    topEntries(a.pairs, 25).map(([k, c]) => `<tr><td>${splitKey(k, 2).map(n => ball(n)).join('')}</td><td>${c}</td></tr>`).join('') +
+    `<tr><td colspan="2" class="muted small">A typical pair is expected about ${expPair.toFixed(1)} times. With ${choose(a.maxPool, 2)} possible pairs, some will land well above that by chance.</td></tr>`;
+  $('triples').innerHTML = `<tr><th>Triple</th><th>Times</th></tr>` +
+    topEntries(a.triples, 25).map(([k, c]) => `<tr><td>${splitKey(k, 3).map(n => ball(n)).join('')}</td><td>${c}</td></tr>`).join('') +
+    `<tr><td colspan="2" class="muted small">A typical triple is expected about ${expTri.toFixed(2)} times. There are ${choose(a.maxPool, 3).toLocaleString()} possible triples.</td></tr>`;
+
+  renderHistory();
+}
+
+// ---------- Pick generators ----------
+// Each returns 7 sorted numbers from 1..pool, using stats `a` built from past draws.
+
+function weightedSample(weights, k) {
+  const w = weights.slice(), out = [];
+  for (let t = 0; t < k; t++) {
+    const sum = w.reduce((s, x) => s + x, 0);
+    let r = Math.random() * sum, i = 1;
+    for (; i < w.length; i++) { r -= w[i]; if (r <= 0) break; }
+    if (i >= w.length) i = w.length - 1;
+    out.push(i); w[i] = 0;
+  }
+  return out.sort((x, y) => x - y);
+}
+
+function genHot(a, pool) {
+  const w = new Array(pool + 1).fill(0);
+  for (let n = 1; n <= pool; n++) w[n] = (a.single[n] || 0) + 1;
+  return weightedSample(w, 7);
+}
+
+function genCold(a, pool) {
+  const w = new Array(pool + 1).fill(0);
+  for (let n = 1; n <= pool; n++) w[n] = (a.lastSeen[n] === undefined || a.lastSeen[n] < 0 ? a.total : a.total - a.lastSeen[n]) + 1;
+  return weightedSample(w, 7);
+}
+
+function genRandom(a, pool) {
+  return weightedSample(new Array(pool + 1).fill(1).map((x, i) => i ? 1 : 0), 7);
+}
+
+function pairCount(a, x, y) { return a.pairs.get(Math.min(x, y) * 100 + Math.max(x, y)) || 0; }
+
+// Start from the lineIndex-th most common pair (within pool), then greedily add the
+// number with the highest pair affinity to the numbers already chosen.
+function genCombo(a, pool, lineIndex) {
+  const tops = topEntries(a.pairs, 200).map(([k]) => splitKey(k, 2)).filter(([x, y]) => y <= pool);
+  const start = tops.length ? tops[lineIndex % tops.length] : genRandom(a, pool).slice(0, 2);
+  const chosen = start.slice();
+  while (chosen.length < 7) {
+    let best = -1, bestScore = -1;
+    for (let n = 1; n <= pool; n++) {
+      if (chosen.includes(n)) continue;
+      let s = 0;
+      for (const c of chosen) s += pairCount(a, n, c);
+      s += (a.single[n] || 0) / 1000; // tie-breaker
+      if (s > bestScore) { bestScore = s; best = n; }
     }
+    chosen.push(best);
+  }
+  return chosen.sort((x, y) => x - y);
+}
 
-    searchEl.addEventListener('input', () => {
-      const q = searchEl.value.trim().toLowerCase();
-      if (!q) return render(allRows);
-      render(allRows.filter(r => (
-        r.drawDate.toLowerCase().includes(q) ||
-        r.numbers.join(' ').toLowerCase().includes(q) ||
-        String(r.bonus || '').includes(q)
-      )));
-    });
+const METHODS = {
+  hot: { name: 'Hot weighted', fn: genHot, combos: false },
+  combo: { name: 'Combo builder', fn: genCombo, combos: true },
+  cold: { name: 'Overdue', fn: genCold, combos: false },
+  random: { name: 'Pure random', fn: genRandom, combos: false },
+};
 
-    document.getElementById('reload').addEventListener('click', loadData);
-    loadData();
-  </script>
+function generate() {
+  const m = METHODS[$('method').value];
+  const a = analyse(selected, true);
+  const lines = +$('lines').value;
+  let html = '';
+  for (let i = 0; i < lines; i++) {
+    const nums = m.fn(a, CURRENT_POOL, i);
+    html += `<div class="pickline"><span class="tag">Line ${i + 1}</span>${nums.map(n => ball(n)).join('')}</div>`;
+  }
+  html += `<div class="muted small" style="margin-top:8px">Odds of matching all 7 on any one line: 1 in ${Math.round(choose(CURRENT_POOL, 7)).toLocaleString()}, whatever method you use.</div>`;
+  $('picks').innerHTML = html;
+}
+
+// ---------- Backtest ----------
+function backtest() {
+  const N = Math.min(+$('btN').value, draws.length - 50);
+  const startIdx = draws.length - N;
+  const keys = Object.keys(METHODS);
+  const hits = Object.fromEntries(keys.map(k => [k, 0]));
+  const dist = Object.fromEntries(keys.map(k => [k, new Array(8).fill(0)]));
+  let expectSum = 0;
+
+  // Incremental stats over all prior draws (main numbers only, bonus ignored here).
+  const a = { single: new Array(53).fill(0), lastSeen: new Array(53).fill(-1), pairs: new Map(), triples: new Map(), total: 0 };
+  const add = d => {
+    const ns = d.nums;
+    for (const n of ns) { a.single[n]++; a.lastSeen[n] = a.total; }
+    for (let i = 0; i < ns.length; i++) for (let j = i + 1; j < ns.length; j++) {
+      const p = Math.min(ns[i], ns[j]) * 100 + Math.max(ns[i], ns[j]);
+      a.pairs.set(p, (a.pairs.get(p) || 0) + 1);
+    }
+    a.total++;
+  };
+  for (let i = 0; i < startIdx; i++) add(draws[i]);
+
+  for (let i = startIdx; i < draws.length; i++) {
+    const d = draws[i];
+    const target = new Set(d.nums);
+    expectSum += 49 / d.pool;
+    for (const k of keys) {
+      const pick = METHODS[k].fn(a, d.pool, 0);
+      const h = pick.filter(n => target.has(n)).length;
+      hits[k] += h; dist[k][h]++;
+    }
+    add(d);
+  }
+
+  const rows = keys.map(k => {
+    const d = dist[k];
+    return `<tr><td>${METHODS[k].name}</td><td><b>${(hits[k] / N).toFixed(3)}</b></td><td>${d[3]}</td><td>${d[4]}</td><td>${d[5] + d[6] + d[7]}</td></tr>`;
+  }).join('');
+  $('btOut').innerHTML = `<table><tr><th>Method</th><th>Avg matches per line</th><th>3 matches</th><th>4 matches</th><th>5+ matches</th></tr>${rows}
+    <tr><td class="muted">Pure luck (math)</td><td><b>${(expectSum / N).toFixed(3)}</b></td><td colspan="3" class="muted small">Tested on ${N} draws (${draws[startIdx].date} to ${draws[draws.length - 1].date}). Differences of a few hundredths are just noise; run it again and the random-based rows will shuffle.</td></tr></table>`;
+}
+
+// ---------- History ----------
+function renderHistory() {
+  const q = $('search').value.trim();
+  const rows = [];
+  for (let i = draws.length - 1; i >= 0 && rows.length < 400; i--) {
+    const d = draws[i];
+    if (q) {
+      const qn = /^\d{1,2}$/.test(q) ? +q : null;
+      if (!(d.date.includes(q) || (qn !== null && (d.nums.includes(qn) || d.bonus === qn)))) continue;
+    }
+    rows.push(`<tr><td class="nums">${d.date}</td><td>${d.nums.map(n => ball(n)).join('')} ${ball(d.bonus, true)}</td></tr>`);
+  }
+  $('history').innerHTML = '<tr><th style="width:120px">Date</th><th>Numbers (outlined = bonus)</th></tr>' + (rows.join('') || '<tr><td colspan="2" class="muted">No matching draws.</td></tr>');
+}
+
+async function load() {
+  const res = await fetch('./results.json', { cache: 'no-store' });
+  const raw = await res.json();
+  draws = raw.map(r => ({ date: r.drawDate, nums: r.numbers.map(Number), bonus: Number(r.bonus), pool: poolFor(r.drawDate) }))
+    .sort((x, y) => x.date < y.date ? -1 : 1);
+  $('subtitle').textContent = `${draws.length} draws from ${draws[0].date} to ${draws[draws.length - 1].date}. Which numbers and combos came up most, plus some "predicted" lines.`;
+  $('footer').textContent = 'Data: official BCLC Lotto Max history file. Run update_data.py to refresh results.json.';
+  render();
+  generate();
+}
+
+['range', 'withBonus'].forEach(id => $(id).addEventListener('change', () => { render(); generate(); }));
+$('gen').addEventListener('click', generate);
+$('bt').addEventListener('click', backtest);
+$('search').addEventListener('input', renderHistory);
+load().catch(err => { $('subtitle').textContent = 'Could not load results.json: ' + err.message + ' (open this page through a local web server, see README).'; });
+</script>
 </body>
 </html>
