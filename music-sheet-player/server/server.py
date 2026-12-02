@@ -22,6 +22,7 @@ import threading
 import time
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import musicxml_events  # noqa: E402
@@ -92,6 +93,15 @@ def recognize(data, suffix):
         return result
 
 
+def blocked_path(raw):
+    """True for paths the static file server must not hand out: the server's
+    own folder and dot files. Decoded first, so /%73erver/ or //server/ do not
+    slip past."""
+    path = unquote(raw.split('?', 1)[0].split('#', 1)[0])
+    parts = [p for p in path.replace('\\', '/').split('/') if p]
+    return bool(parts) and (parts[0] == 'server' or any(p.startswith('.') for p in parts))
+
+
 class Handler(SimpleHTTPRequestHandler):
     key = ''
 
@@ -124,7 +134,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not self.authorized():
                 return self.send_json(401, {'ok': False, 'error': 'key'})
             return self.send_json(200, {'ok': True, 'engine': 'homr'})
-        if self.path.startswith('/server/') or '/.' in self.path:
+        if blocked_path(self.path):
             return self.send_json(404, {'error': 'not found'})
         return super().do_GET()
 
