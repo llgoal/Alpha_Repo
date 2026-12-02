@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.request
@@ -202,6 +203,82 @@ class LinkCheckTest(unittest.TestCase):
             self.assertFalse(self.check('http://router/', addr), addr)
         self.assertFalse(self.check('http://mixed/', '142.250.80.46', '192.168.1.1'))
         self.assertFalse(self.check('http:///nohost'))
+
+
+class PathBlockTest(unittest.TestCase):
+    def test_server_folder_and_dot_files_blocked(self):
+        sys.path.insert(0, str(SERVER.parent))
+        import server
+        for p in ('/server/server.py', '//server/server.py', '/%73erver/server.py', '/%2e%2e/x',
+                  '/.git/config', '/a/%2egit/config', '/server', '/x/.env?y=1'):
+            self.assertTrue(server.blocked_path(p), p)
+        for p in ('/', '/index.html', '/app.js?v=2', '/legacy/index.html'):
+            self.assertFalse(server.blocked_path(p), p)
+
+
+class LinkGuardTest(unittest.TestCase):
+    """yt-dlp goes through LinkGuard, so a redirect or a later fetch cannot
+    reach the home network."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(SERVER.parent))
+        import server
+        import http.server
+        cls.server = server
+
+        class Hello(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Length', '5')
+                self.end_headers()
+                self.wfile.write(b'hello')
+
+            def log_message(self, *a):
+                pass
+        cls.local = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Hello)
+        threading.Thread(target=cls.local.serve_forever, daemon=True).start()
+        cls.local_url = 'http://127.0.0.1:%d/' % cls.local.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.local.shutdown()
+
+    def fetch(self, guard, url):
+        """GET url through the guard (raw socket: urllib skips proxies for 127.0.0.1)."""
+        s = socket.create_connection(('127.0.0.1', guard.port), timeout=10)
+        s.sendall(('GET %s HTTP/1.1\r\nHost: x\r\n\r\n' % url).encode())
+        data = b''
+        while True:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+        s.close()
+        head, _, body = data.partition(b'\r\n\r\n')
+        return int(head.split()[1]), body
+
+    def test_home_network_refused(self):
+        guard = self.server.LinkGuard().start()
+        self.assertEqual(self.fetch(guard, self.local_url)[0], 403)
+
+    def test_name_checked_and_connected_by_address(self):
+        # A name that resolves to a private address is refused even when the
+        # request names it rather than an IP.
+        fake = lambda host, port: [(0, 0, 0, '', ('192.168.1.1', 0))]
+        guard = self.server.LinkGuard(resolve=fake).start()
+        self.assertEqual(self.fetch(guard, 'http://example.test/')[0], 403)
+
+    def test_passes_through_when_allowed(self):
+        guard = self.server.LinkGuard(check=False).start()
+        self.assertEqual(self.fetch(guard, self.local_url), (200, b'hello'))
+
+    def test_connect_refused_for_private(self):
+        guard = self.server.LinkGuard().start()
+        s = socket.create_connection(('127.0.0.1', guard.port))
+        s.sendall(b'CONNECT 192.168.1.1:443 HTTP/1.1\r\nHost: 192.168.1.1:443\r\n\r\n')
+        self.assertIn(b' 403 ', s.recv(1024))
+        s.close()
 
 
 if __name__ == '__main__':

@@ -219,11 +219,11 @@ class Jobs:
                     self.proc = None
                     self.cancelled.discard(vid)
 
-    def run(self, vid, cmd, on_line=None, cwd=None):
+    def run(self, vid, cmd, on_line=None, cwd=None, env=None):
         """Run a command, feeding its output lines to on_line; raise on failure."""
         if vid in self.cancelled:
             raise Cancelled()
-        p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, errors='replace', bufsize=1)
         self.proc = p
         tail = []
@@ -333,8 +333,14 @@ def download(vid, url, jobs):
                 update_meta(vid, progress=round(p, 1))
     cmd = [YTDLP, '--no-playlist', '--newline', '--no-colors', '--no-part', '-f', fmt,
            '--merge-output-format', 'mp4', '--write-info-json', '--ffmpeg-location', FFMPEG,
-           '-o', 'source.%(ext)s', url]
-    jobs.run(vid, cmd, on_line, cwd=d)
+           '-o', 'source.%(ext)s']
+    env = None
+    if LINK_GUARD:
+        cmd += ['--proxy', LINK_GUARD.url]
+        # A no_proxy list would let some hosts (often localhost) skip the guard.
+        env = {k: v for k, v in os.environ.items() if k.lower() != 'no_proxy'}
+    cmd += ['--', url]
+    jobs.run(vid, cmd, on_line, cwd=d, env=env)
     try:
         info = json.loads((d / 'source.info.json').read_text())
         update_meta(vid, title=info.get('title') or meta.get('title'))
@@ -545,29 +551,164 @@ def valid_url(url):
     return u.scheme in ('http', 'https') and bool(u.netloc)
 
 
+def public_addrs(host, resolve=socket.getaddrinfo):
+    """The addresses a host name resolves to, or None unless every one of them
+    is on the public internet (not the home network, not this Mac)."""
+    try:
+        addrs = sorted({a[4][0] for a in resolve(host, None)})
+    except (ValueError, OSError, UnicodeError):
+        return None
+    if not addrs:
+        return None
+    for a in addrs:
+        try:
+            ip = ipaddress.ip_address(a.split('%')[0])
+        except ValueError:
+            return None
+        if getattr(ip, 'ipv4_mapped', None):
+            ip = ip.ipv4_mapped
+        if not ip.is_global or ip.is_multicast:
+            return None
+    return addrs
+
+
 def public_host(url, resolve=socket.getaddrinfo):
     """True when every address the link's host resolves to is on the public
     internet, so a link cannot make this Mac fetch pages from the home network
     (router, printers, other computers) or from itself."""
     try:
         host = urlparse(url).hostname
-        if not host:
-            return False
-        addrs = {a[4][0] for a in resolve(host, None)}
-    except (ValueError, OSError):
+    except ValueError:
         return False
-    if not addrs:
-        return False
-    for a in addrs:
+    return bool(host) and public_addrs(host, resolve) is not None
+
+
+class LinkGuard:
+    """A small HTTP proxy on 127.0.0.1 that yt-dlp must go through. The link
+    itself is checked before the download starts, but the site can redirect,
+    and yt-dlp fetches more pages and media hosts on its way. Every one of those
+    connections passes here: the host is resolved once, refused unless all of
+    its addresses are public, and the connection goes to the address that was
+    checked (so a name cannot resolve to a public address for the check and to
+    a home-network one for the download)."""
+
+    def __init__(self, resolve=socket.getaddrinfo, check=True):
+        self.resolve = resolve
+        self.check = check
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(('127.0.0.1', 0))
+        self.sock.listen(64)
+        self.port = self.sock.getsockname()[1]
+        self.url = 'http://127.0.0.1:%d' % self.port
+
+    def start(self):
+        threading.Thread(target=self.serve, daemon=True).start()
+        return self
+
+    def serve(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+
+    def open(self, host, port):
+        if self.check:
+            addrs = public_addrs(host, self.resolve)
+            if addrs is None:
+                return None
+        else:
+            addrs = [host]
+        for a in addrs:
+            try:
+                return socket.create_connection((a.split('%')[0], port), timeout=30)
+            except OSError:
+                continue
+        return None
+
+    def handle(self, conn):
+        upstream = None
         try:
-            ip = ipaddress.ip_address(a.split('%')[0])
-        except ValueError:
-            return False
-        if getattr(ip, 'ipv4_mapped', None):
-            ip = ip.ipv4_mapped
-        if not ip.is_global or ip.is_multicast:
-            return False
-    return True
+            conn.settimeout(60)
+            head = b''
+            while b'\r\n\r\n' not in head:
+                chunk = conn.recv(65536)
+                if not chunk or len(head) > 65536:
+                    return
+                head += chunk
+            line, _, rest = head.partition(b'\r\n')
+            method, target, version = line.decode('latin-1').split(' ', 2)
+            if method == 'CONNECT':
+                host, _, port = target.rpartition(':')
+                host = host.strip('[]')
+                port = int(port)
+                body = rest.split(b'\r\n\r\n', 1)[1]
+            else:
+                u = urlparse(target)
+                if u.scheme != 'http' or not u.hostname:
+                    return conn.sendall(b'HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n')
+                host, port = u.hostname, u.port or 80
+                path = (u.path or '/') + ('?' + u.query if u.query else '')
+                headers = [h for h in rest.split(b'\r\n\r\n', 1)[0].split(b'\r\n')
+                           if h and not h.lower().startswith((b'proxy-', b'connection:'))]
+                body = ('%s %s %s\r\n' % (method, path, version)).encode('latin-1') + \
+                    b'\r\n'.join(headers + [b'Connection: close']) + b'\r\n\r\n' + rest.split(b'\r\n\r\n', 1)[1]
+            upstream = self.open(host, port)
+            if upstream is None:
+                msg = b'Links to home-network or private addresses are not allowed'
+                return conn.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n'
+                                    b'Connection: close\r\n\r\n%s' % (len(msg), msg))
+            if method == 'CONNECT':
+                conn.sendall(b'HTTP/1.1 200 Connection established\r\n\r\n')
+            if body:
+                upstream.sendall(body)
+            self.pipe(conn, upstream)
+        except (OSError, ValueError):
+            pass
+        finally:
+            for s in (conn, upstream):
+                if s:
+                    try:
+                        s.close()
+                    except OSError:
+                        pass
+
+    @staticmethod
+    def pipe(a, b):
+        def copy(src, dst):
+            try:
+                while True:
+                    data = src.recv(65536)
+                    if not data:
+                        break
+                    dst.sendall(data)
+            except OSError:
+                pass
+            finally:
+                try:
+                    dst.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+        a.settimeout(300)
+        b.settimeout(300)
+        t = threading.Thread(target=copy, args=(b, a), daemon=True)
+        t.start()
+        copy(a, b)
+        t.join()
+
+
+LINK_GUARD = None
+
+
+def blocked_path(raw):
+    """True for paths the static file server must not hand out: the server's
+    own folder and dot files. Decoded first, so /%73erver/ or //server/ do not
+    slip past."""
+    path = unquote(raw.split('?', 1)[0].split('#', 1)[0])
+    parts = [p for p in path.replace('\\', '/').split('/') if p]
+    return bool(parts) and (parts[0] == 'server' or any(p.startswith('.') for p in parts))
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -634,7 +775,7 @@ class Handler(SimpleHTTPRequestHandler):
             if m:
                 return self.send_media(vdir(m.group(1)) / m.group(2))
             return self.send_json(404, {'ok': False, 'error': 'not found'})
-        if path.startswith('/server/') or '/.' in path:
+        if blocked_path(self.path):
             return self.send_json(404, {'error': 'not found'})
         return super().do_GET()
 
@@ -876,6 +1017,8 @@ def main():
     args = ap.parse_args()
     Handler.key = load_key()
     Handler.pin = load_pin()
+    global LINK_GUARD
+    LINK_GUARD = LinkGuard(check=Handler.check_links).start()
     VIDEOS.mkdir(parents=True, exist_ok=True)
     JOBS.start()
     recover()
