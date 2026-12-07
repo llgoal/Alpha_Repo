@@ -448,7 +448,7 @@
           if (gen !== this.gen) return;
           const dv = new DataView(buf), k = dv.getUint32(0);
           // A server that is not updated yet ignores &step and sends them all.
-          if (step > 1 && k > Math.ceil(n / step)) { step = 1; this.noStep = true; }
+          if (step > 1 && k > Math.ceil(n / step)) { step = 1; this.noStep = true; q = this.floor; }
           let off = 4 + 4 * k;
           for (let j = 0; j < k; j++) {
             const len = dv.getUint32(4 + 4 * j), at = from + j * step;
@@ -586,7 +586,7 @@
     // buffer, play, buffer...): wait long enough to play through, as far as
     // the 30 s buffer allows.
     resumeAfter(i) {
-      const left = (this.count - i) / this.fps / this.rate;
+      const left = (this.count - i) / this.fps;   // media seconds, as bufferedFrom counts them
       const sp = Math.min(this.speed() || Infinity, this.steadySpeed() || Infinity);
       const need = this.tiers[Math.min(this.base, this.floor)].bps * this.rate;
       let s = 5;
