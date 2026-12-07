@@ -12,7 +12,7 @@ POST   /api/upload?name=&fps=&height=   body = the video file: process it
 POST   /api/videos/<id>/cancel    stop a queued or running job
 POST   /api/videos/<id>/position  {"t": seconds}: where playback stopped
 DELETE /api/videos/<id>           delete the video and all its frames
-GET    /media/<id>/chunk?from=0&n=30[&v=lite|mid]  many frames in one response (see send_chunk)
+GET    /media/<id>/chunk?from=0&n=30[&v=lite|mid][&step=2]  many frames in one response (see send_chunk)
 GET    /media/<id>/frames/000001.jpg, /media/<id>/{lite,mid}/000001.jpg, /media/<id>/audio.m4a, /media/<id>/thumb.jpg
 
 Every /api and /media request needs the key, in the X-Frame-Key header or as
@@ -783,16 +783,19 @@ class Handler(SimpleHTTPRequestHandler):
         """Many frames in one response, so a slow or far connection is not
         held up by one round trip per frame. ?from=<first index, 0-based>&n=<count>.
         Body: count (uint32 BE), then each frame's length (uint32 BE), then
-        the JPEGs one after another. &v=lite or &v=mid takes them from a smaller copy."""
+        the JPEGs one after another. &v=lite or &v=mid takes them from a smaller copy.
+        &step=2 (or 3) sends only every 2nd (3rd) frame of the range, for links
+        too slow even for the smallest copy at the full frame rate."""
         try:
             first = max(0, int((q.get('from') or ['0'])[0]))
             n = max(1, min(240, int((q.get('n') or ['30'])[0])))
+            step = max(1, min(4, int((q.get('step') or ['1'])[0])))
         except ValueError:
-            return self.send_json(400, {'ok': False, 'error': 'from/n'})
+            return self.send_json(400, {'ok': False, 'error': 'from/n/step'})
         v = (q.get('v') or [''])[0]
         d = vdir(vid) / (v if v in [c[0] for c in COPIES] else 'frames')
         parts = []
-        for i in range(first, first + n):
+        for i in range(first, first + n, step):
             try:
                 parts.append((d / ('%06d.jpg' % (i + 1))).read_bytes())
             except OSError:

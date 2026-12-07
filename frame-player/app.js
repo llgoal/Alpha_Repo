@@ -267,11 +267,17 @@
       this.useChunks = true;
       const dur = Math.max(0.1, meta.duration || this.duration);
       const copies = meta.copies || (meta.lite ? { lite: meta.liteBytes || 0 } : {});
-      // Qualities, worst first: the smaller copies, then the full frames.
-      this.tiers = ['lite', 'mid', 'hd'].filter(n => n in copies).map(n => ({ v: n, bps: copies[n] / dur }))
-        .concat([{ v: null, bps: (meta.frameBytes || meta.bytes || 0) / dur }]);
+      // Qualities, worst first: every 3rd and every 2nd frame of the smallest
+      // copy (for links too slow even for that; the picture gets choppy but
+      // keeps going instead of stopping to buffer), the smaller copies, then
+      // the full frames.
+      this.tiers = ('lite' in copies ? [3, 2].map(step => ({ v: 'lite', step, bps: copies.lite / dur / step })) : [])
+        .concat(['lite', 'mid', 'hd'].filter(n => n in copies).map(n => ({ v: n, step: 1, bps: copies[n] / dur })))
+        .concat([{ v: null, step: 1, bps: (meta.frameBytes || meta.bytes || 0) / dur }]);
       this.top = this.tiers.length - 1;
-      this.base = 0;
+      this.floor = this.tiers.findIndex(t => t.step === 1);   // smallest copy at the full frame rate
+      this.noStep = false;   // set when the server does not know &step (not updated yet)
+      this.base = this.floor;
       this.safe = Math.ceil(this.fps * 3);     // next seconds: at the base quality
       this.cover = Math.ceil(this.fps * 30);   // beyond that: something, even if small
       this.upgrades = new Map();               // chunk -> AbortController of better-frame fetches
@@ -384,13 +390,15 @@
     pickBase() {
       const sp = this.speed(), r = this.rate;
       if (!sp) return;
-      let b = 0;
-      for (let t = 1; t <= this.top; t++) {
+      let b = this.lowest();
+      for (let t = b + 1; t <= this.top; t++) {
         const margin = t <= this.base ? 1.1 : 1.3;   // slower to drop than to rise
         if (this.tiers[t].bps * r * margin < sp) b = t;
       }
       this.base = b;
     }
+    // The worst quality that may be used.
+    lowest() { return this.noStep ? this.floor : 0; }
     fetchBlob(i) {
       const e = this.entry(i), gen = this.gen, q = this.base, v = this.tiers[q].v;
       if (e.blob || e.loading) return;
@@ -416,12 +424,13 @@
     }
     fetchChunk(c, q, upgrade = false) {
       const gen = this.gen, from = c * this.chunk, n = Math.min(this.chunk, this.count - from), v = this.tiers[q].v;
+      let step = this.tiers[q].step || 1;
       this.chunkLoading.add(c);
       this.netStart();
       let got = 0;
       const ctl = new AbortController();
       if (upgrade) this.upgrades.set(c, ctl);
-      const url = media(this.meta.id, 'chunk') + `&from=${from}&n=${n}` + (v ? '&v=' + v : '');
+      const url = media(this.meta.id, 'chunk') + `&from=${from}&n=${n}` + (v ? '&v=' + v : '') + (step > 1 ? '&step=' + step : '');
       // Asked before: the browser's cache may answer, which says nothing
       // about the network, so it is left out of the speed estimate.
       const again = this.asked.has(url);
@@ -438,16 +447,22 @@
           if (!again) got = buf.byteLength;
           if (gen !== this.gen) return;
           const dv = new DataView(buf), k = dv.getUint32(0);
+          // A server that is not updated yet ignores &step and sends them all.
+          if (step > 1 && k > Math.ceil(n / step)) { step = 1; this.noStep = true; }
           let off = 4 + 4 * k;
           for (let j = 0; j < k; j++) {
-            const len = dv.getUint32(4 + 4 * j), i = from + j;
-            const e = this.entry(i);
-            // A better frame replaces a worse one, unless that one is
-            // decoded and about to be shown.
-            if (!e.blob || (e.q < q && (!e.bitmap || i > this.cur + this.bmpAhead))) {
-              if (e.bitmap) { e.bitmap.close(); e.bitmap = null; }
-              e.blob = new Blob([new Uint8Array(buf, off, len)], { type: 'image/jpeg' });
-              e.q = q;
+            const len = dv.getUint32(4 + 4 * j), at = from + j * step;
+            const blob = new Blob([new Uint8Array(buf, off, len)], { type: 'image/jpeg' });
+            // With &step, the frame stands in for the skipped ones after it.
+            for (let i = at; i < Math.min(at + step, from + n); i++) {
+              const e = this.entry(i);
+              // A better frame replaces a worse one, unless that one is
+              // decoded and about to be shown.
+              if (!e.blob || (e.q < q && (!e.bitmap || i > this.cur + this.bmpAhead))) {
+                if (e.bitmap) { e.bitmap.close(); e.bitmap = null; }
+                e.blob = blob;
+                e.q = q;
+              }
             }
             off += len;
           }
@@ -491,9 +506,9 @@
         // later); when under 10 s are left (a dead spot in the signal), with
         // the smallest frames, so the picture keeps going.
         const sp = this.speed();
-        let steady = 0;
+        let steady = this.lowest();
         const room = Math.min(sp || 0, this.steadySpeed() || 0) * 0.75;
-        for (let t = 1; t <= this.top; t++) if (this.tiers[t].bps * this.rate < room) steady = t;
+        for (let t = steady + 1; t <= this.top; t++) if (this.tiers[t].bps * this.rate < room) steady = t;
         this.steady = steady;
         const covered = this.coveredFrom(cur, this.cover);
         if (covered < this.cover) {
@@ -504,7 +519,9 @@
           for (let c = first; c <= Math.floor(Math.min(this.count - 1, cur + this.cover) / this.chunk) && this.inflight < 2; c++) {
             if (this.chunkLoading.has(c) || this.chunkQ(c, cur) >= 0) continue;
             if (low) busy = true;   // both requests; otherwise one, the other for better frames
-            this.fetchChunk(c, low ? 0 : steady);
+            // Low: the smallest copy, or fewer frames of it if even that is
+            // more than the link carries right now.
+            this.fetchChunk(c, low ? Math.min(this.base, this.floor) : steady);
             break;
           }
         }
@@ -564,6 +581,18 @@
       return true;
     }
 
+    // Seconds of frames to wait for after running dry. When the link carries
+    // less than playing needs, a few seconds only last a few seconds (play,
+    // buffer, play, buffer...): wait long enough to play through, as far as
+    // the 30 s buffer allows.
+    resumeAfter(i) {
+      const left = (this.count - i) / this.fps / this.rate;
+      const sp = Math.min(this.speed() || Infinity, this.steadySpeed() || Infinity);
+      const need = this.tiers[Math.min(this.base, this.floor)].bps * this.rate;
+      let s = 5;
+      if (isFinite(sp) && need > sp) s = Math.max(s, left * (1 - sp / need) * 1.2 + 2);
+      return Math.min(s, this.cover / this.fps - 3, left);
+    }
     canStart(i, seconds) {
       return this.bufferedFrom(i, seconds) && this.readyFrom(i, Math.min(this.bmpAhead, Math.max(2, Math.ceil(this.fps / 3))));
     }
@@ -670,7 +699,7 @@
         if (this.stalled) {
           // After running dry, wait for a few seconds of frames, so it does
           // not stop again a moment later.
-          if (this.canStart(i, this.dropped ? 5 : 2)) this.resume();
+          if (this.canStart(i, this.dropped ? this.resumeAfter(i) : 2)) this.resume();
         } else if (!this.readyFrom(i, 1)) {
           this.dropped++;
           // Why it ran dry: the frame had not arrived, or arrived but was not decoded yet.
