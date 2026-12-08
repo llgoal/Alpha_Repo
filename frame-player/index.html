@@ -10,7 +10,7 @@
   <link rel="icon" href="./icons/favicon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./styles.css?v=12">
+  <link rel="stylesheet" href="./styles.css?v=13">
 </head>
 <body>
   <main class="shell">
@@ -100,6 +100,16 @@
       <p class="empty" id="libEmpty" hidden>No videos yet. Paste a YouTube link to start.</p>
     </section>
   </main>
-  <script src="./app.js?v=20"></script>
+  <div class="modal" id="confirmModal" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <h2 id="confirmTitle">Delete this video?</h2>
+      <p id="confirmText"></p>
+      <div class="modal-actions">
+        <button class="ghost" id="confirmNo">Cancel</button>
+        <button class="primary danger-fill" id="confirmYes">Delete</button>
+      </div>
+    </div>
+  </div>
+  <script src="./app.js?v=21"></script>
 </body>
 </html>

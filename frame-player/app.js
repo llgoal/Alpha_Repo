@@ -840,7 +840,29 @@
   // ------------------------------------------------------------ library
   let videos = [];
   let pollTimer = 0;
-  const armed = new Set();   // ids whose delete button was pressed once
+  // Asks before deleting; resolves true for Delete, false for Cancel,
+  // a tap outside the box or Escape.
+  function confirmDelete(title) {
+    const modal = $('confirmModal');
+    $('confirmText').textContent = (title ? '"' + title + '" ' : 'This video ') + 'and all its frames will be removed from the Mac mini. This cannot be undone.';
+    modal.hidden = false;
+    $('confirmNo').focus();
+    return new Promise(resolve => {
+      const done = ok => {
+        modal.hidden = true;
+        modal.removeEventListener('click', onClick);
+        document.removeEventListener('keydown', onKey, true);
+        resolve(ok);
+      };
+      const onClick = e => {
+        if (e.target.id === 'confirmYes') done(true);
+        else if (e.target.id === 'confirmNo' || e.target === modal) done(false);
+      };
+      const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
+      modal.addEventListener('click', onClick);
+      document.addEventListener('keydown', onKey, true);
+    });
+  }
 
   async function refresh() {
     if (!key) { showKeyCard(); return; }
@@ -889,7 +911,7 @@
             ${ready ? `<button class="ghost" data-play="${v.id}">${watched(v) ? `Continue ${fmtTime(v.position, false)}` : 'Play'}</button>` : ''}
             ${busy ? `<button class="ghost" data-cancel="${v.id}">Cancel</button>` : ''}
             ${v.status === 'error' && v.source.startsWith('http') ? `<button class="ghost" data-retry="${v.id}">Retry</button>` : ''}
-            <button class="ghost danger${armed.has(v.id) ? ' confirm' : ''}" data-del="${v.id}">${armed.has(v.id) ? 'Delete?' : 'Delete'}</button>
+            <button class="ghost danger" data-del="${v.id}">Delete</button>
           </div>
         </div>
       </article>`;
@@ -904,15 +926,14 @@
       if (v) { if (player.meta) saveNow(); player.open(v); render(); $('playerCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
     } else if (t.dataset.del) {
       const id = t.dataset.del;
-      if (!armed.has(id)) {
-        armed.add(id); render();
-        setTimeout(() => { if (armed.delete(id)) render(); }, 4000);
-        return;
-      }
-      armed.delete(id);
+      const v = videos.find(x => x.id === id);
+      if (!await confirmDelete(v ? v.title || v.source : '')) return;
       if (player.meta && player.meta.id === id) { player.close(); $('playerCard').hidden = true; }
       try { await api(`/api/videos/${id}`, { method: 'DELETE' }); } catch (err) { note('Delete failed: ' + err.message, true); }
-      refresh();
+      // Take it off the list right away, then reload the list from the server.
+      videos = videos.filter(x => x.id !== id);
+      render();
+      await refresh();
     } else if (t.dataset.cancel) {
       try { await api(`/api/videos/${t.dataset.cancel}/cancel`, { method: 'POST' }); } catch {}
       refresh();
