@@ -41,12 +41,37 @@
     try {
       const raw = localStorage.getItem(STORE_KEY);
       if (!raw) return defaultState();
-      const data = JSON.parse(raw);
-      const base = defaultState();
-      return Object.assign(base, data, { settings: Object.assign(base.settings, data.settings || {}) });
+      return sanitize(JSON.parse(raw));
     } catch (e) {
       return defaultState();
     }
+  }
+
+  // Accept only well-formed values, so a pasted backup code cannot inject markup.
+  function sanitize(data) {
+    const base = defaultState();
+    if (!data || typeof data !== "object") return base;
+    const num = (v, lo, hi, d) => (Number.isInteger(v) && v >= lo && v <= hi ? v : d);
+    const date = (v) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+    const s = data.settings || {};
+    if (typeof s.name === "string" && s.name.trim()) base.settings.name = s.name.trim().slice(0, 20);
+    base.settings.maxFactor = s.maxFactor === 10 ? 10 : 12;
+    base.settings.sound = s.sound !== false;
+    base.settings.voice = s.voice === true;
+    Object.keys(data.facts || {}).forEach((k) => {
+      const f = data.facts[k];
+      if (!/^\d{1,2}x\d{1,2}$/.test(k) || !f || !date(f.due)) return;
+      base.facts[k] = { box: num(f.box, 0, 5, 0), due: f.due, right: num(f.right, 0, 1e7, 0), wrong: num(f.wrong, 0, 1e7, 0) };
+    });
+    Object.keys(data.days || {}).forEach((k) => {
+      const d = data.days[k];
+      if (!date(k) || !d) return;
+      base.days[k] = { answered: num(d.answered, 0, 1e7, 0), correct: num(d.correct, 0, 1e7, 0) };
+    });
+    base.stars = num(data.stars, 0, 1e7, 0);
+    base.bestSpeed = num(data.bestSpeed, 0, 1e4, 0);
+    if (Array.isArray(data.lastTables)) base.lastTables = data.lastTables.filter((t) => num(t, 1, 12, 0));
+    return base;
   }
 
   let state = load();
@@ -449,9 +474,15 @@
   /* ---------- quiz engine ---------- */
 
   let timers = [];
+  let timeouts = [];
+  function later(fn, ms) {
+    timeouts.push(setTimeout(fn, ms));
+  }
   function stopTimers() {
     timers.forEach((t) => clearInterval(t));
+    timeouts.forEach((t) => clearTimeout(t));
     timers = [];
+    timeouts = [];
     document.onkeydown = null;
     if (window.speechSynthesis) window.speechSynthesis.cancel();
   }
@@ -501,6 +532,7 @@
     let shownAt = 0;
     let firstTry = 0;
     let answered = 0;
+    let correctCount = 0;
     const misses = [];
     const missedKeys = new Set();
     let timeLeft = opts.seconds || 0;
@@ -554,6 +586,7 @@
     }
 
     function next() {
+      if (finished) return;
       index++;
       if (index >= queue.length) return finish();
       showQuestion();
@@ -568,7 +601,7 @@
         if (correct) {
           ansEl.className = "answer-box good";
           phase = "wait";
-          setTimeout(next, 500);
+          later(next, 500);
         } else {
           typed = "";
           ansEl.textContent = "";
@@ -580,13 +613,14 @@
       record(a, b, correct, ms);
       answered++;
       if (correct) {
+        correctCount++;
         if (!missedKeys.has(factKey(a, b))) firstTry++;
         ansEl.className = "answer-box good";
         fbEl.className = "feedback good";
         fbEl.textContent = ms > SLOW_MS && !opts.seconds ? "Correct! Try to be a bit faster next time." : pick(["Great!", "Yes!", "Awesome!", "Correct!", "Nice one!", "You got it!"]);
         beep(true);
         phase = "wait";
-        setTimeout(next, opts.seconds ? 250 : 650);
+        later(next, opts.seconds ? 250 : 650);
       } else {
         beep(false);
         const k = factKey(a, b);
@@ -599,14 +633,14 @@
         if (opts.seconds) {
           fbEl.textContent = a + " × " + b + " = " + a * b;
           phase = "wait";
-          setTimeout(next, 1200);
+          later(next, 1200);
           return;
         }
         fbEl.innerHTML =
           a + " × " + b + " = " + a * b + '<span class="help">' + esc(hintFor(a, b)) + " Type " + a * b + " to keep going.</span>";
         say(a + " times " + b + " is " + a * b);
         typed = "";
-        setTimeout(() => { if (phase === "fix") { ansEl.textContent = ""; ansEl.className = "answer-box"; } }, 600);
+        later(() => { if (phase === "fix") { ansEl.textContent = ""; ansEl.className = "answer-box"; } }, 600);
         phase = "fix";
         if (opts.retryWrong) {
           // Ask the same fact again a few questions later.
@@ -620,7 +654,7 @@
       finished = true;
       stopTimers();
       const total = opts.seconds ? answered : plannedTotal;
-      const score = opts.seconds ? answered - misses.length : firstTry;
+      const score = opts.seconds ? correctCount : firstTry;
       const pct = total ? score / total : 0;
       let earned = pct >= 0.95 ? 3 : pct >= 0.8 ? 2 : pct >= 0.5 ? 1 : 0;
       let headline = score + " / " + total;
@@ -780,8 +814,7 @@
       try {
         const data = JSON.parse(box.value);
         if (!data || typeof data.facts !== "object") throw new Error("bad");
-        localStorage.setItem(STORE_KEY, JSON.stringify(data));
-        state = load();
+        state = sanitize(data);
         save();
         msg.textContent = "Backup loaded!";
       } catch (e) {
