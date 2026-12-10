@@ -110,6 +110,9 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(set(m['copies']), {'lite'})   # 360p: no mid copy
         code, chunk = self.req('/media/%s/chunk?from=0&n=4&v=lite' % m['id'], raw=True)
         self.assertEqual(struct.unpack('>I', chunk[:4])[0], 4)
+        # Every 2nd frame: frames 0, 2, 4 of the range 0..4.
+        code, chunk = self.req('/media/%s/chunk?from=0&n=5&v=lite&step=2' % m['id'], raw=True)
+        self.assertEqual(struct.unpack('>I', chunk[:4])[0], 3)
         code, jpg = self.req('/media/%s/lite/000001.jpg' % m['id'], raw=True)
         self.assertEqual(jpg[:2], b'\xff\xd8')
         self.assertEqual(self.req('/api/videos/%s/zip' % m['id'])[0], 404)
