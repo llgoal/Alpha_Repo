@@ -95,6 +95,8 @@
   .facts span { color: var(--muted); }
   .facts b { font-weight: 600; color: var(--ink); }
   .warn { margin-top: 10px; padding: 10px 14px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); font-size: 14px; }
+  .key-form { display: flex; gap: 8px; margin-top: 8px; }
+  .key-form input { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 22px 0 10px; font-weight: 600; }
   .notes { display: flex; flex-wrap: wrap; gap: 6px; }
   .part { margin-bottom: 12px; }
@@ -176,6 +178,13 @@
     </div>
     <div class="status" id="status" role="status"></div>
     <div class="status" id="engineNote" hidden>AI reader on: each score is also read by homr on your own computer.</div>
+    <div class="warn" id="engineOff" hidden>
+      <div id="engineOffText"></div>
+      <form class="key-form" id="keyForm" hidden>
+        <input id="keyInput" type="text" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="8-digit PIN" aria-label="PIN for the AI reader">
+        <button class="btn" type="submit">Connect</button>
+      </form>
+    </div>
   </div>
 
   <div id="resultArea" hidden>
@@ -192,7 +201,7 @@
     <li>Not yet supported in the browser: handwritten music, two melodies on one staff, ties and triplets. With the AI reader on your own computer, ties, triplets and two voices are read too.</li>
   </ul>
 
-  <footer>Piano sound: Salamander Grand Piano by Alexander Holm, CC BY 3.0. Recognition runs in your browser, and on your own computer when the AI reader is on; images go nowhere else. Build d8752303.</footer>
+  <footer>Piano sound: Salamander Grand Piano by Alexander Holm, CC BY 3.0. Recognition runs in your browser, and on your own computer when the AI reader is on; images go nowhere else. Build 96cc2d61.</footer>
 </div>
 
 <script src="piano-samples.js"></script>
@@ -348,6 +357,8 @@
     // Send the page to the AI reader first, so it works while the browser
     // reads (on a phone the in-browser reading can take several seconds).
     const img = image;
+    if (server.problem === 'unreachable') await detectServer();
+    if (run !== runId) return;
     const pending = server.ok ? await sendToServer(img) : null;
     if (run !== runId) return;
     // Let the sign paint before the (synchronous) recognizer runs.
@@ -378,7 +389,8 @@
         setStatus('Found a staff but no notes. Try a closer, sharper photo.', true);
       } else {
         const piano = (res.systems || []).filter(sy => sy.staves.length === 2).length;
-        setStatus(`Done: ${res.staves.length} ${res.staves.length === 1 ? 'staff' : 'staves'}${piano ? ` (${piano} piano ${piano === 1 ? 'system' : 'systems'}, both hands)` : ''}, ${notes} notes, in ${ms} ms.`);
+        const off = server.problem ? ' Read in this browser only: the AI reader is off (see above).' : '';
+        setStatus(`Done: ${res.staves.length} ${res.staves.length === 1 ? 'staff' : 'staves'}${piano ? ` (${piano} piano ${piano === 1 ? 'system' : 'systems'}, both hands)` : ''}, ${notes} notes, in ${ms} ms.${off}`);
       }
       $('playBtn').disabled = !notes;
       $('handSel').hidden = !hasHands();
@@ -395,27 +407,78 @@
 
   // When the page is served by server/server.py, the AI reader (homr) runs
   // there. The in-browser result shows at once and stays as the fallback.
-  const server = { ok: false, key: '' };
+  // problem: why the AI reader is off on a page that has one ('key' when
+  // this browser lost or never had the key, 'unreachable' when the
+  // computer did not answer), shown until it is fixed.
+  const server = { ok: false, key: '', problem: null };
 
   async function detectServer() {
+    let problem = null;
     try {
       const m = location.hash.match(/key=([\w-]+)/);
       if (m) {
         try { localStorage.setItem('scorelensKey', m[1]); } catch (e) {}
         history.replaceState(null, '', location.pathname + location.search);
       }
-      try { server.key = (m && m[1]) || localStorage.getItem('scorelensKey') || ''; } catch (e) { server.key = m ? m[1] : ''; }
+      try { server.key = (m && m[1]) || localStorage.getItem('scorelensKey') || server.key || ''; } catch (e) { server.key = m ? m[1] : server.key; }
       if (!/^https?:$/.test(location.protocol)) return;
       const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 4000);
-      const r = await fetch('api/health', { headers: { 'X-ScoreLens-Key': server.key }, signal: ctl.signal });
-      clearTimeout(timer);
-      if (r.status === 401) { setStatus('The recognition server needs its key: open the link with #key=… once.', true); return; }
+      const timer = setTimeout(() => ctl.abort(), 8000);
+      // The server also keeps the key in a cookie (sent along by itself),
+      // since Safari clears a site's stored data after 7 days away.
+      let r;
+      try {
+        r = await fetch('api/health', { headers: { 'X-ScoreLens-Key': server.key }, signal: ctl.signal, cache: 'no-store' });
+      } catch (e) {
+        // Only a page that used the AI reader before expects it.
+        if (server.key) problem = 'unreachable';
+        throw e;
+      } finally { clearTimeout(timer); }
+      if (r.status === 401) { problem = 'key'; server.ok = false; return; }
       const j = await r.json();
       server.ok = !!j.ok;
-      if (server.ok) $('engineNote').hidden = false;
-    } catch (e) { server.ok = false; }
+    } catch (e) { server.ok = false; } finally {
+      server.problem = server.ok ? null : problem;
+      showEngine();
+    }
   }
+
+  function showEngine() {
+    $('engineNote').hidden = !server.ok;
+    $('engineOff').hidden = !server.problem;
+    $('keyForm').hidden = server.problem !== 'key';
+    $('engineOffText').textContent = server.problem === 'key'
+      ? 'AI reader off: type its 8-digit PIN once on this phone or computer (on the Mac: cat ~/.scorelens/pin). It is remembered after that.'
+      : server.problem === 'unreachable' ? 'AI reader off: the computer running it did not answer. Scores are read in this browser only.' : '';
+  }
+
+  // The 8-digit PIN: the server trades it for the key (and keeps the key
+  // in a cookie). A full key, or the link with #key=…, works too.
+  $('keyForm').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const raw = $('keyInput').value.trim();
+    const digits = raw.replace(/[\s-]/g, '');
+    let k = '';
+    if (/^\d{4,12}$/.test(digits)) {
+      try {
+        const r = await fetch('api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: digits }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.key) {
+          $('engineOffText').textContent = r.status === 429 ? j.error : 'Wrong PIN. Check the 8 digits on the Mac (cat ~/.scorelens/pin).';
+          return;
+        }
+        k = j.key;
+      } catch (e) { $('engineOffText').textContent = 'The computer running the AI reader did not answer.'; return; }
+    } else {
+      k = raw.replace(/^.*#key=/, '');
+      if (!/^[\w-]+$/.test(k)) return;
+    }
+    try { localStorage.setItem('scorelensKey', k); } catch (e) {}
+    server.key = k;
+    await detectServer();
+    if (server.problem === 'key') $('engineOffText').textContent = 'That key was not accepted. Type the 8-digit PIN instead.';
+    else { $('keyInput').value = ''; if (image && server.ok) runRecognition(); }
+  });
 
   // Starts the upload (a smaller JPEG: the AI reader does not need more)
   // and returns the pending answer with the scale to map positions back.
@@ -482,21 +545,37 @@
   // coordinates; each note goes to the nearest staff of its hand.
   function mergeServerResult(local, srv) {
     const res = Object.assign({}, srv);
-    res.tempo = srv.tempo || local.tempo || null;
+    res.tempo = OMR.pickTempo ? OMR.pickTempo(local.tempo, srv.tempo) : (srv.tempo || local.tempo || null);
     res.toImage = (x, y) => ({ x, y });
     res.scale = 1;
     res.space = local.space / (local.scale || 1);
     if (local.staves.length && local.toImage) {
+      // A staff this browser did not pair into a piano system takes its
+      // hand from the AI reader's staff with the same clef, so a left-hand
+      // chord above its staff is not put on the right hand's staff.
+      const handOfClef = {};
+      for (const t of srv.staves || []) if (t.hand && t.clef) handOfClef[t.clef] = handOfClef[t.clef] && handOfClef[t.clef] !== t.hand ? 'both' : t.hand;
       res.staves = local.staves.map(s => {
         const a = local.toImage(s.left, s.lines[0][0]), b = local.toImage(s.right, s.lines[0][1]);
+        const guess = handOfClef[s.clef];
+        const hand = s.hand || (guess === 'right' || guess === 'left' ? guess : null);
         // Clef, key and time as the AI reader read them.
-        const es = (srv.staves || []).find(t => s.hand && t.hand === s.hand) || ((srv.staves || []).length === 1 ? srv.staves[0] : null);
+        const es = (srv.staves || []).find(t => hand && t.hand === hand) || ((srv.staves || []).length === 1 ? srv.staves[0] : null);
         return Object.assign({}, s, es ? { clef: es.clef || s.clef, key: es.key || s.key, time: es.time || s.time } : {}, {
+          hand,
           left: a.x, right: b.x,
           lines: s.lines.map(([yl, yr]) => [local.toImage(s.left, yl).y, local.toImage(s.right, yr).y])
         });
       });
-      res.systems = local.systems;
+      // Neighbouring unpaired staves that now read right hand over left
+      // hand are one piano system.
+      res.systems = [];
+      for (const sy of local.systems || []) {
+        const prev = res.systems[res.systems.length - 1];
+        const lone = sy.staves.length === 1 && prev && prev.staves.length === 1 && !local.staves[prev.staves[0]].hand && !local.staves[sy.staves[0]].hand;
+        if (lone && res.staves[prev.staves[0]].hand === 'right' && res.staves[sy.staves[0]].hand === 'left') res.systems[res.systems.length - 1] = Object.assign({}, prev, { staves: [prev.staves[0], sy.staves[0]] });
+        else res.systems.push(sy);
+      }
       const mid = (s, x) => { const t = (x - s.left) / Math.max(1, s.right - s.left); return (s.lines[2][0] * (1 - t) + s.lines[2][1] * t); };
       for (const ev of res.events) {
         if (ev.y == null) { ev.staff = res.staves.findIndex(s => s.hand === ev.hand); if (ev.staff < 0) ev.staff = 0; continue; }
@@ -579,8 +658,8 @@
       ['Clef', hasHands() ? 'Treble + bass (piano, both hands)' : clefs.join(' + ')],
       ['Key', keyText(s0.key)],
       ['Time', time === 'C' ? 'C (4/4)' : /^\d+\/\d+$/.test(time || '') ? time + (result.pickup ? ', starts with a pickup' : '') : time ? 'Detected (plays written note values)' : 'Not marked'],
-      ...(server.ok ? [['Reader', result.engine === 'homr' ? 'AI reader (homr)' : 'In the browser']] : []),
-      ['Tempo', result.tempo ? `♩ = ${result.tempo.bpm} (from the score)` : `Not marked (♩ = ${defaultTempo(result)})`],
+      ...(server.ok || server.problem ? [['Reader', result.engine === 'homr' ? 'AI reader (homr)' : server.problem ? 'In the browser (AI reader off)' : 'In the browser']] : []),
+      ['Tempo', result.tempo ? (result.tempo.text ? `${escapeHtml(result.tempo.text)} (♩ = ${result.tempo.bpm})` : `♩ = ${result.tempo.bpm} (from the score)`) : `Not marked (♩ = ${defaultTempo(result)})`],
       ...(result.repeats ? [['Repeats', 'Plays bars ' + spans(result.playOrder)]] : []),
       ['Notes', String(noteEvents.length)],
       ['Length', `${+totalBeats.toFixed(2)} beats`]

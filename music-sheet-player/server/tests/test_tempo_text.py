@@ -1,0 +1,55 @@
+# python3 -m unittest discover music-sheet-player/server/tests
+# Tempo words and metronome marks read by OCR above the first staff.
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tempo_text import find_tempo, tempo_of_text  # noqa: E402
+
+
+def bpm(text):
+    t = tempo_of_text(text)
+    return t and t['bpm']
+
+
+class TempoText(unittest.TestCase):
+    def test_italian_and_english_words(self):
+        self.assertEqual(bpm('Allegro'), 132)
+        self.assertEqual(bpm('Andante'), 84)
+        self.assertEqual(bpm('Moderato'), 108)
+        self.assertEqual(bpm('Adagio'), 70)
+        self.assertEqual(bpm('Moderately'), 100)
+        self.assertEqual(bpm('Slowly'), 66)
+        self.assertEqual(tempo_of_text('Allegretto')['text'], 'Allegretto')
+
+    def test_phrases_and_modifiers(self):
+        self.assertEqual(bpm('Allegro moderato'), 120)
+        self.assertEqual(bpm('Andante con moto'), 92)
+        self.assertEqual(bpm('Moderately fast'), 120)
+        self.assertEqual(bpm('Allegro ma non troppo'), 120)
+        self.assertEqual(bpm('Presto molto'), round(180 * 1.12))
+        self.assertEqual(bpm('Più mosso'), None)  # a change along the way
+
+    def test_ocr_slips(self):
+        self.assertEqual(bpm('Allegr0'), 132)
+        self.assertEqual(bpm('Andanle'), 84)
+        self.assertEqual(bpm('MODERATO'), 108)
+
+    def test_not_tempo(self):
+        for text in ('Right hand', 'following', 'EXTENDED POSITION', '23', '5 3', 'a tempo', 'rit.', 'Waltz'):
+            self.assertIsNone(tempo_of_text(text), text)
+
+    def test_number_wins(self):
+        self.assertEqual(tempo_of_text('Moderato J=100'), {'bpm': 100, 'text': 'Moderato'})
+        self.assertEqual(tempo_of_text('=88'), {'bpm': 88, 'text': ''})
+        self.assertIsNone(tempo_of_text('= 5'))
+
+    def test_topmost_line_wins(self):
+        texts = [('1', 40, 300), ('Andante', 52, 120), ('Allegro', 400, 100)]
+        self.assertEqual(find_tempo(texts)['bpm'], 84)
+        self.assertIsNone(find_tempo([('3', 10, 10)]))
+
+
+if __name__ == '__main__':
+    unittest.main()
