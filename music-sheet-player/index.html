@@ -357,7 +357,9 @@
     // Send the page to the AI reader first, so it works while the browser
     // reads (on a phone the in-browser reading can take several seconds).
     const img = image;
-    if (server.problem === 'unreachable') await detectServer();
+    // Check again whether the computer is back, but only briefly, so an
+    // offline computer does not hold up the reading in this browser.
+    if (server.problem === 'unreachable') await detectServer(2500);
     if (run !== runId) return;
     const pending = server.ok ? await sendToServer(img) : null;
     if (run !== runId) return;
@@ -412,7 +414,7 @@
   // computer did not answer), shown until it is fixed.
   const server = { ok: false, key: '', problem: null };
 
-  async function detectServer() {
+  async function detectServer(waitMs = 8000) {
     let problem = null;
     try {
       const m = location.hash.match(/key=([\w-]+)/);
@@ -423,7 +425,7 @@
       try { server.key = (m && m[1]) || localStorage.getItem('scorelensKey') || server.key || ''; } catch (e) { server.key = m ? m[1] : server.key; }
       if (!/^https?:$/.test(location.protocol)) return;
       const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 8000);
+      const timer = setTimeout(() => ctl.abort(), waitMs);
       // The server also keeps the key in a cookie (sent along by itself),
       // since Safari clears a site's stored data after 7 days away.
       let r;
