@@ -1,0 +1,109 @@
+# python3 -m unittest discover music-sheet-player/server/tests
+# The key check of server.py: the header, and the cookie the browser keeps.
+import http.client
+import json
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import server  # noqa: E402
+
+KEY = 'test-key-123'
+PIN = '24681357'
+
+
+class ServerKey(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        server.Handler.key = KEY
+        server.Handler.pin = PIN
+        server.Handler.log_message = lambda *a: None
+        cls.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def get(self, path, headers=None, method='GET', body=None):
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
+        c.request(method, path, body=body, headers=headers or {})
+        r = c.getresponse()
+        r.read()
+        c.close()
+        return r
+
+    def test_no_key_is_refused(self):
+        self.assertEqual(self.get('/api/health').status, 401)
+        self.assertEqual(self.get('/api/health', {'X-ScoreLens-Key': 'wrong'}).status, 401)
+        self.assertEqual(self.get('/api/recognize', {'Content-Type': 'image/jpeg'}, 'POST', b'x').status, 401)
+
+    def test_header_key_sets_a_lasting_cookie(self):
+        r = self.get('/api/health', {'X-ScoreLens-Key': KEY})
+        self.assertEqual(r.status, 200)
+        cookie = r.getheader('Set-Cookie')
+        self.assertIn('scorelens_key=' + KEY, cookie)
+        self.assertIn('HttpOnly', cookie)
+        self.assertIn('SameSite=Strict', cookie)
+        self.assertNotIn('Secure', cookie)  # plain HTTP on the home network
+
+    def test_cookie_is_secure_behind_https(self):
+        r = self.get('/api/health', {'X-ScoreLens-Key': KEY, 'Host': 'mac.tail1234.ts.net'})
+        self.assertIn('Secure', r.getheader('Set-Cookie'))
+
+    def test_cookie_alone_is_enough(self):
+        r = self.get('/api/health', {'Cookie': 'other=1; scorelens_key=' + KEY})
+        self.assertEqual(r.status, 200)
+        self.assertIsNone(r.getheader('Set-Cookie'))
+        self.assertEqual(self.get('/api/health', {'Cookie': 'scorelens_key=nope'}).status, 401)
+        self.assertEqual(self.get('/api/health', {'Cookie': '"; garbage ;;='}).status, 401)
+
+
+    def login(self, pin, source='203.0.113.7'):
+        # Through Tailscale the request comes from this Mac with the real
+        # address in X-Forwarded-For.
+        return self.get('/api/login', {'Content-Type': 'application/json', 'X-Forwarded-For': source}, 'POST', json.dumps({'pin': pin}))
+
+    def test_pin_login_sets_the_cookie(self):
+        server.Handler.fails.clear()
+        server.Handler.all_fails.clear()
+        r = self.login(PIN)
+        self.assertEqual(r.status, 200)
+        self.assertIn('scorelens_key=' + KEY, r.getheader('Set-Cookie'))
+
+    def test_wrong_pins_lock_out_only_their_source(self):
+        server.Handler.fails.clear()
+        server.Handler.all_fails.clear()
+        server.time.sleep, sleep = (lambda s: None), server.time.sleep
+        try:
+            for _ in range(10):
+                self.assertEqual(self.login('00000000', '198.51.100.1').status, 403)
+            self.assertEqual(self.login(PIN, '198.51.100.1').status, 429)
+            self.assertEqual(self.login(PIN, '198.51.100.2').status, 200)
+        finally:
+            server.time.sleep = sleep
+            server.Handler.fails.clear()
+            server.Handler.all_fails.clear()
+
+
+class Pin(unittest.TestCase):
+    def test_takes_frame_studio_pin_else_makes_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            fs = tmp / 'fs-pin'
+            fs.write_text('80706050\n')
+            self.assertEqual(server.load_pin(tmp / 'a', fs), '80706050')
+            self.assertRegex(server.load_pin(tmp / 'b', tmp / 'missing'), r'^\d{8}$')
+            # Kept once made, even if Frame Studio's changes later.
+            fs.write_text('11112222')
+            self.assertEqual(server.load_pin(tmp / 'a', fs), '80706050')
+
+
+if __name__ == '__main__':
+    unittest.main()

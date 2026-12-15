@@ -4,15 +4,22 @@
 
 GET  /                  the app (index.html and its files)
 GET  /api/health        {"ok": true, "engine": "homr"}  (needs the key)
+POST /api/login         {"pin": "12345678"} -> {"ok": true, "key": ...}
 POST /api/recognize     body = the image (PNG/JPEG); returns the result JSON
 
 The key is made on first start and kept in ~/.scorelens/key. The app sends
-it in the X-ScoreLens-Key header; open the app once as  <url>/#key=<key>
-and it remembers it.
+it in the X-ScoreLens-Key header. A new phone or computer types the 8-digit
+PIN from ~/.scorelens/pin once (the same PIN as Frame Studio's when that is
+installed), or opens  <url>/#key=<key>  once. The login and every request
+with the key in the header also set the key as an HttpOnly cookie, so the
+browser keeps it even when it clears the page's own storage (Safari does
+that for sites not opened for 7 days).
 """
 import argparse
+import ipaddress
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -22,14 +29,18 @@ import threading
 import time
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
+from http.cookies import SimpleCookie
 from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import musicxml_events  # noqa: E402
+import tempo_text  # noqa: E402
 
 APP_DIR = Path(__file__).resolve().parent.parent
 STATE_DIR = Path.home() / '.scorelens'
 MAX_BYTES = 25 * 1024 * 1024
+COOKIE = 'scorelens_key'
+COOKIE_DAYS = 400  # the longest a browser keeps a cookie
 HOMR = shutil.which('homr') or str(Path(sys.executable).parent / 'homr')
 LOCK = threading.Lock()  # one page at a time: homr uses every core
 
@@ -39,6 +50,26 @@ def load_key():
     f = STATE_DIR / 'key'
     if not f.exists():
         f.write_text(secrets.token_urlsafe(18))
+        os.chmod(f, 0o600)
+    return f.read_text().strip()
+
+
+def load_pin(state_dir=None, frame_studio_pin=None):
+    """An 8-digit number that is easy to type on a phone; trading it for the
+    key is rate-limited (see Handler.login). On first start it takes Frame
+    Studio's PIN when that app is installed, so one number opens both."""
+    state_dir = state_dir or STATE_DIR
+    other = frame_studio_pin or (Path.home() / '.framestudio' / 'pin')
+    state_dir.mkdir(exist_ok=True)
+    f = state_dir / 'pin'
+    if not f.exists():
+        try:
+            pin = other.read_text().strip()
+        except OSError:
+            pin = ''
+        if not re.fullmatch(r'\d{8}', pin):
+            pin = '%08d' % secrets.randbelow(10 ** 8)
+        f.write_text(pin)
         os.chmod(f, 0o600)
     return f.read_text().strip()
 
@@ -71,6 +102,39 @@ class Homr:
 
 
 HOMR_RUN = None
+OCR = None  # RapidOCR (installed with homr), loaded on first use
+
+
+def read_tempo(img):
+    """The tempo printed above the first staff ("Allegro", "Moderately",
+    "♩ = 96"), read with the OCR that comes with homr; None if there is none
+    or the OCR is missing."""
+    global OCR
+    try:
+        import cv2
+        if OCR is None:
+            from rapidocr import RapidOCR
+            try:
+                # No upscaling (the strip is read in pieces at full size) and
+                # no rotated-text pass: about 0.4 s a page instead of 5 s.
+                OCR = RapidOCR(params={'Global.use_cls': False, 'Det.limit_type': 'max', 'Det.limit_side_len': 1280})
+            except Exception:  # noqa: BLE001  (an older rapidocr)
+                OCR = RapidOCR()
+        gray = cv2.imread(str(img), cv2.IMREAD_GRAYSCALE)
+        if gray is None:
+            return None
+        bottom = tempo_text.text_area_bottom(gray)
+        if not bottom or bottom < 20:
+            return None
+        texts = []
+        for x0, tile in tempo_text.tiles(gray[:bottom]):
+            out = OCR(tile)
+            if out and out.txts is not None:
+                texts += [(t, float(b[0][1]), float(b[0][0]) + x0) for b, t in zip(out.boxes, out.txts)]
+        return tempo_text.find_tempo(texts)
+    except Exception as e:  # noqa: BLE001  (the notes matter more than the tempo)
+        print('tempo OCR failed: %s' % e, flush=True)
+        return None
 
 
 def recognize(data, suffix):
@@ -86,9 +150,12 @@ def recognize(data, suffix):
                 xml = HOMR_RUN(img)
             except Exception as e:  # noqa: BLE001
                 raise RuntimeError('homr could not read the page: %s' % e)
+            tempo = read_tempo(img) if xml.exists() else None
         if not xml.exists():
             raise RuntimeError('homr found no music on the page')
         result = musicxml_events.to_result(xml.read_text(encoding='utf-8'))
+        if tempo:
+            result['tempo'] = tempo
         result['seconds'] = round(time.time() - t0, 1)
         return result
 
@@ -104,6 +171,12 @@ def blocked_path(raw):
 
 class Handler(SimpleHTTPRequestHandler):
     key = ''
+    pin = ''
+    fails = {}            # source -> times of its wrong PINs, for the lockout
+    all_fails = []        # wrong PINs from every source together
+    fail_lock = threading.Lock()
+    SOURCE_LIMIT = (10, 900)     # 10 wrong PINs per source in 15 minutes
+    TOTAL_LIMIT = (100, 3600)    # 100 wrong PINs from everyone in an hour
 
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(APP_DIR), **kw)
@@ -111,17 +184,37 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write('%s %s\n' % (time.strftime('%H:%M:%S'), fmt % args))
 
-    def send_json(self, code, obj):
+    def send_json(self, code, obj, cookie=None):
         body = json.dumps(obj).encode('utf-8')
         self.send_response(code)
+        if cookie:
+            self.send_header('Set-Cookie', cookie)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
         self.wfile.write(body)
 
-    def authorized(self):
+    def header_key_ok(self):
         return secrets.compare_digest(self.headers.get('X-ScoreLens-Key', ''), self.key)
+
+    def cookie_key_ok(self):
+        try:
+            morsel = SimpleCookie(self.headers.get('Cookie', '')).get(COOKIE)
+        except Exception:  # noqa: BLE001  (a malformed cookie header)
+            return False
+        return bool(morsel) and secrets.compare_digest(morsel.value, self.key)
+
+    def authorized(self):
+        return self.header_key_ok() or self.cookie_key_ok()
+
+    def key_cookie(self):
+        """Set-Cookie value that keeps the key in this browser. Secure when
+        the page came over HTTPS (Tailscale Funnel); plain on the home LAN."""
+        secure = self.headers.get('X-Forwarded-Proto', '') == 'https' or \
+            self.headers.get('Host', '').split(':')[0].endswith('.ts.net')
+        return '%s=%s; Max-Age=%d; Path=/; HttpOnly; SameSite=Strict%s' % (
+            COOKIE, self.key, COOKIE_DAYS * 86400, '; Secure' if secure else '')
 
     def end_headers(self):
         # Always serve the newest app files.
@@ -129,16 +222,77 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header('Cache-Control', 'no-cache')
         super().end_headers()
 
+    def source(self):
+        """Who is asking. Through Tailscale Funnel/Serve every request comes
+        from this Mac, and the real address is the last X-Forwarded-For entry
+        (added by Tailscale, so it cannot be faked by the client). IPv6
+        addresses are grouped by /64, since one home gets a whole /64."""
+        addr = self.client_address[0]
+        if addr in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):
+            fwd = [a.strip() for a in (self.headers.get('X-Forwarded-For') or '').split(',') if a.strip()]
+            if fwd:
+                addr = fwd[-1]
+        try:
+            ip = ipaddress.ip_address(addr.split('%')[0])
+        except ValueError:
+            return addr
+        if ip.version == 6 and not getattr(ip, 'ipv4_mapped', None):
+            return str(ipaddress.ip_network('%s/64' % ip, strict=False))
+        return str(getattr(ip, 'ipv4_mapped', None) or ip)
+
+    def read_json(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        if n <= 0 or n > 65536:
+            return {}
+        try:
+            body = json.loads(self.rfile.read(n))
+        except ValueError:
+            return {}
+        return body if isinstance(body, dict) else {}
+
+    def login(self):
+        """POST /api/login {"pin"} -> {"key"}, and the key cookie. A source
+        that gets the PIN wrong 10 times within 15 minutes is refused until
+        its window passes, so a stranger guessing cannot lock out everyone
+        else. A guesser using many addresses still hits the overall cap of
+        100 wrong PINs an hour."""
+        body = self.read_json()
+        now = time.time()
+        src = self.source()
+        with Handler.fail_lock:
+            for k in list(Handler.fails):
+                Handler.fails[k] = [t for t in Handler.fails[k] if now - t < Handler.SOURCE_LIMIT[1]]
+                if not Handler.fails[k]:
+                    del Handler.fails[k]
+            Handler.all_fails[:] = [t for t in Handler.all_fails if now - t < Handler.TOTAL_LIMIT[1]]
+            if len(Handler.fails.get(src, [])) >= Handler.SOURCE_LIMIT[0]:
+                return self.send_json(429, {'ok': False, 'error': 'Too many wrong PINs; try again in 15 minutes'})
+            if len(Handler.all_fails) >= Handler.TOTAL_LIMIT[0]:
+                return self.send_json(429, {'ok': False, 'error': 'Too many wrong PINs; try again later'})
+            pin = re.sub(r'\D', '', str(body.get('pin') or ''))
+            if self.pin and secrets.compare_digest(pin, self.pin):
+                Handler.fails.pop(src, None)
+                return self.send_json(200, {'ok': True, 'key': self.key}, self.key_cookie())
+            Handler.fails.setdefault(src, []).append(now)
+            Handler.all_fails.append(now)
+        sys.stderr.write('%s wrong PIN from %s\n' % (time.strftime('%H:%M:%S'), src))
+        time.sleep(1)
+        return self.send_json(403, {'ok': False, 'error': 'pin'})
+
     def do_GET(self):
         if self.path.startswith('/api/health'):
             if not self.authorized():
                 return self.send_json(401, {'ok': False, 'error': 'key'})
-            return self.send_json(200, {'ok': True, 'engine': 'homr'})
+            # Renew the cookie whenever the app shows the key itself.
+            cookie = self.key_cookie() if self.header_key_ok() else None
+            return self.send_json(200, {'ok': True, 'engine': 'homr'}, cookie)
         if blocked_path(self.path):
             return self.send_json(404, {'error': 'not found'})
         return super().do_GET()
 
     def do_POST(self):
+        if self.path.split('?', 1)[0] == '/api/login':
+            return self.login()
         if not self.path.startswith('/api/recognize'):
             return self.send_json(404, {'error': 'not found'})
         if not self.authorized():
@@ -170,10 +324,12 @@ def main():
     ap.add_argument('--host', default='0.0.0.0')
     args = ap.parse_args()
     Handler.key = load_key()
+    Handler.pin = load_pin()
     # Load the models now, so the first page is not slow.
     threading.Thread(target=warm_up, daemon=True).start()
     print('ScoreLens server on port %d (homr: %s)' % (args.port, HOMR), flush=True)
     print('Open once with:  http://localhost:%d/#key=%s' % (args.port, Handler.key), flush=True)
+    print('Or type this PIN on the page:  %s' % Handler.pin, flush=True)
     ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
 
 

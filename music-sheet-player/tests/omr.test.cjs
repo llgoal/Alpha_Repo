@@ -196,3 +196,12 @@ test('second reader: misread value fixed, repeats kept', () => {
   assert.deepStrictEqual(res.events[8].starts, [1.75, 5.25]);
   assert.deepStrictEqual(res.events[10].starts, [2, 5.5]);
 });
+
+// The page's metronome number (it knows a dotted note) wins; the AI
+// reader's tempo word is kept with it, and used alone when there is none.
+test('tempo: page number first, AI reader word kept', () => {
+  assert.deepStrictEqual(OMR.pickTempo({ bpm: 90 }, { bpm: 132, text: 'Allegro' }), { bpm: 90, text: 'Allegro' });
+  assert.deepStrictEqual(OMR.pickTempo(null, { bpm: 132, text: 'Allegro' }), { bpm: 132, text: 'Allegro' });
+  assert.deepStrictEqual(OMR.pickTempo({ bpm: 89 }, null), { bpm: 89 });
+  assert.strictEqual(OMR.pickTempo(null, null), null);
+});
