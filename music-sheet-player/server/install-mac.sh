@@ -104,6 +104,7 @@ echo "ScoreLens server is running."
 echo "  On this Mac:            http://localhost:$PORT/#key=$KEY"
 echo "  On your home Wi-Fi:     http://$HOST:$PORT/#key=$KEY"
 echo "Open one of these once on each phone or computer; it remembers the key."
+echo "Or open the page without #key=… and type the 8-digit PIN: $(cat "$STATE/pin" 2>/dev/null || echo '(see ~/.scorelens/pin)')"
 if command -v tailscale >/dev/null 2>&1; then
   echo
   echo "To reach it from anywhere (Tailscale is installed):"

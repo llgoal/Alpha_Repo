@@ -393,6 +393,7 @@
       for (const note of heads) attachStem(ctx, staff, note, heads);
       fixStackStems(ctx, heads);
       dropStemTipBlobs(ctx, heads);
+      joinSeconds(ctx, heads);
       const header = readHeader(ctx, staff, heads.filter(n => n.valid), previousClef, options);
       previousClef = header.clef;
       staff.clef = header.clef;
@@ -1018,6 +1019,18 @@
     let L = cx, R = cx;
     while (L > cx - 2.5 * D && bandFill(L - 1) >= 0.5) L--;
     while (R < cx + 2.5 * D && bandFill(R + 1) >= 0.5) R++;
+    // Two heads a second apart sit side by side, half a space up or down
+    // from each other, and touch: the run here then holds this head and a
+    // piece of its neighbour. Keep the head-wide end whose ink is centred
+    // on this position (ink both above and below the middle).
+    if (R - L + 1 > 1.55 * D && R - L + 1 < 2.8 * D) {
+      const hw = Math.round(1.25 * D);
+      const centred = (a, b) => Math.min(fill(ctx, a, y - 0.5 * D, b, y - 0.25 * D), fill(ctx, a, y + 0.25 * D, b, y + 0.5 * D));
+      const left = centred(L, L + hw - 1), right = centred(R - hw + 1, R);
+      if (Math.max(left, right) >= 0.35 && Math.abs(left - right) > 0.2) {
+        if (left > right) R = L + hw - 1; else L = R - hw + 1;
+      }
+    }
     const W = R - L + 1;
     if (W < 0.85 * D || W > 2.1 * D) return null;
     const mx = (L + R) / 2;
@@ -1049,7 +1062,13 @@
         const bf = x => fill(ctx, x, hy - 0.2 * D, x, hy + 0.2 * D) >= 0.5;
         while (a > mx - 1.5 * D && bf(a - 1)) a--;
         while (b < mx + 1.5 * D && bf(b + 1)) b++;
-        if (Math.abs((b - a + 1) - W) > 0.35 * D) return null;
+        if (Math.abs((b - a + 1) - W) > 0.35 * D) {
+          // A head a second away touches this one: below it on the left,
+          // or above it on the right (the stem runs between them).
+          const leftSecond = Math.abs(b - R) <= 0.25 * D && L - a > 0.5 * D && L - a < 1.6 * D && fill(ctx, a, hy + 0.3 * D, L - 1, hy + 0.7 * D) >= 0.6;
+          const rightSecond = Math.abs(a - L) <= 0.25 * D && b - R > 0.5 * D && b - R < 1.6 * D && fill(ctx, R + 1, hy - 0.7 * D, b, hy - 0.3 * D) >= 0.6;
+          if (!leftSecond && !rightSecond) return null;
+        }
       }
       // Touching oval heads pinch where they meet; a digit or a clef does not.
       let pinch = 0;
@@ -1345,6 +1364,26 @@
     }
   }
 
+  // In a chord with a second the two heads sit side by side with the stem
+  // between them, the lower one on the left. The one on the far side of
+  // the stem (right of an up stem, left of a down stem) finds no stem of
+  // its own: it shares its neighbour's.
+  function joinSeconds(ctx, heads) {
+    const { D } = ctx;
+    for (const h of heads) {
+      if (h.valid) continue;
+      const o = heads.find(o => o.valid && o.stem && !o.borrowed && (
+        (o.stem.dir < 0 && o.k === h.k + 1 && h.x > o.x && Math.abs(h.L - o.stem.x) < 0.4 * D && o.stem.tip < h.y - 0.5 * D) ||
+        (o.stem.dir > 0 && o.k === h.k - 1 && h.x < o.x && Math.abs(h.R - o.stem.x) < 0.4 * D && o.stem.tip > h.y + 0.5 * D)) &&
+        Math.abs(h.x - o.x) < 1.8 * D && Math.abs(h.y - o.y) < 0.8 * D);
+      if (!o) continue;
+      dbg('second', Math.round(h.x), h.k, 'joins', Math.round(o.x), o.k);
+      h.stem = Object.assign({}, o.stem);
+      h.valid = true;
+      h.borrowed = o;
+    }
+  }
+
   // A real notehead never sits at the far end of another note's stem: a
   // "head" there is the corner where a beam or flag meets the stem.
   function dropStemTipBlobs(ctx, heads) {
@@ -1623,7 +1662,9 @@
     for (let i = idx; i < near.length; i++) {
       const c = near[i];
       if (c.role === 'barline' || c.maxX <= x) continue;
-      if (c.minX > x + 3.5 * D) break;
+      // (A bass clef's dots, run together in a blurred photo, may start a
+      // little further out; they still touch the clef.)
+      if (c.minX > (clefBox ? Math.max(x + 3.5 * D, clefBox.maxX + 0.25 * D) : x + 3.5 * D)) break;
       if (c.area < 0.05 * D * D || c.w > 4.5 * D) continue;
       if (!clefBox) {
         if (c.h < 1.5 * D) continue;
@@ -1671,12 +1712,36 @@
     const inDigits = hd => !hd.filled && near.some(c => Math.abs(c.minY - top) < 0.35 * D && Math.abs(c.maxY - bottom) < 0.35 * D &&
       c.w > 0.8 * D && c.w < 2.6 * D && hd.x > c.minX && hd.x < c.maxX);
     const headAt = (c, anchor) => heads.some(hd => hd.L > c.maxX - 0.1 * D && hd.L < c.maxX + 1.4 * D && Math.abs(hd.y - anchor) < 0.5 * D && !inDigits(hd));
+    // In a photo a key flat's thin stem can break off its body: the piece
+    // left above is a thin upright stroke standing on the body's left edge.
+    const thin = c => c.w <= Math.max(3, 0.25 * D) && c.h >= 0.3 * D && c.h < 2 * D;
+    const stands = (s, b) => s !== b && b.h >= D && b.w >= 0.4 * D && s.minX >= b.minX - 2 && s.maxX <= b.minX + 0.35 * b.w &&
+      s.maxY <= b.minY + 0.2 * D && s.maxY >= b.minY - 0.8 * D;
+    const brokenFlat = b => {
+      const hD = b.h / D, wD = b.w / D;
+      if (hD < 1 || hD > 2.2 || wD < 0.5 || wD > 1.25) return false;
+      // The stem left on the body runs (nearly) its full height on the
+      // left (a staff line crossing it may have taken a pixel or two).
+      let rows = 0;
+      for (let y = b.minY; y <= b.maxY; y++) {
+        for (let x = b.minX; x <= b.minX + 0.3 * b.w; x++) if (ctx.labels[y * ctx.w + x] === b.id) { rows++; break; }
+      }
+      return rows >= 0.7 * b.h && componentFeatures(ctx, b).region(0.5, 0.15, 1, 0.75) > 0.3;
+    };
     for (const c of near) {
       if (c.role || c.minX <= end - 0.1 * D) continue;
       if (c.minX > end + 1.8 * D) break;
       if (c.area < 0.05 * D * D) continue;
-      const acc = classifyAccidental(ctx, c);
-      c.accidental = acc;
+      if (thin(c) && keyType !== 'sharp' && near.some(b => !b.role && stands(c, b) && brokenFlat(b))) continue;
+      c.accidental = classifyAccidental(ctx, c);
+      let acc = c.accidental;
+      if (!acc && keyType !== 'sharp') {
+        const stub = near.find(s => !s.role && thin(s) && stands(s, c));
+        if (stub && brokenFlat(c)) {
+          acc = { type: 'flat', anchor: c.maxY - 0.5 * D };
+          stub.role = 'key';
+        }
+      }
       if (!acc || acc.type === 'natural') break;
       if (keyType && acc.type !== keyType) break;
       if (headAt(c, acc.anchor)) break;
@@ -1876,7 +1941,9 @@
         // A flag rest has a round blob on its head; a slur end or a
         // stray thin stroke does not.
         if (shape.bottomInk < 0.32 && shape.residual < 0.1 && blobs >= 1) {
-          const flags = Math.max(1, Math.min(3, Math.max(blobs, hD < 2.25 ? 1 : hD < 3.3 ? 2 : 3)));
+          // (An eighth rest is about two spaces tall; blur in a photo adds a
+          // little, a sixteenth is about three.)
+          const flags = Math.max(1, Math.min(3, Math.max(blobs, hD < 2.6 ? 1 : hD < 3.4 ? 2 : 3)));
           rest = { beats: 1 / Math.pow(2, flags), base: ['eighth', '16th', '32nd'][flags - 1] };
         } else if (hD >= 2.1) {
           rest = { beats: 1, base: 'quarter' };
@@ -2386,6 +2453,19 @@
       const alternating = described.every((st, i) => st.clef === (i % 2 ? 'bass' : 'treble'));
       if (alternating) for (let i = 0; i + 1 < n; i += 2) joined[i] = true;
     }
+    // In a photo the brace and the system barline can break into pieces
+    // (a thin line, a curled page), so one system of a piano page is left
+    // unpaired. A treble staff over a bass staff, no further apart than the
+    // page's other piano pairs, is a piano system too.
+    const gapOf = i => top(staves[i + 1]) - bottom(staves[i]);
+    const pairGaps = joined.map((j, i) => (j ? gapOf(i) : null)).filter(g => g != null);
+    if (pairGaps.length) {
+      const maxGap = Math.max(...pairGaps);
+      for (let i = 0; i + 1 < n; i++) {
+        if (joined[i] || (i > 0 && joined[i - 1]) || (i + 2 < n && joined[i + 1])) continue;
+        if (described[i].clef === 'treble' && described[i + 1].clef === 'bass' && gapOf(i) > 0 && gapOf(i) <= 1.25 * maxGap) joined[i] = true;
+      }
+    }
     const systems = [];
     for (let i = 0; i < n; i++) {
       if (i > 0 && joined[i - 1]) systems[systems.length - 1].staves.push(i);
@@ -2598,7 +2678,8 @@
     if (staff.key.type === 'sharp') for (let i = 0; i < staff.key.count; i++) keyAlter[SHARP_ORDER[i]] = 1;
     if (staff.key.type === 'flat') for (let i = 0; i < staff.key.count; i++) keyAlter[FLAT_ORDER[i]] = -1;
     const items = [];
-    for (const n of notes) items.push({ kind: 'note', x: n.x, n });
+    // A head beside the stem (a second) sounds with its neighbour's chord.
+    for (const n of notes) items.push({ kind: 'note', x: n.borrowed ? n.borrowed.x : n.x, n });
     for (const r of rests) items.push({ kind: 'rest', x: r.x, r });
     items.sort((a, b) => a.x - b.x);
     // Group simultaneous heads (chords) by x.
@@ -2628,7 +2709,7 @@
         const midi = diatonicToMidi(d, alter);
         pitches.push({ midi, name: noteName(midi), x: n.x, y: n.y, k: n.k, accidental: n.accidental || null });
       }
-      const lead = chord.find(n => n.stem) || chord[0];
+      const lead = chord.find(n => n.stem && !n.borrowed) || chord.find(n => n.stem) || chord[0];
       let beats = lead.beats;
       const dots = Math.max(...chord.map(n => n.dots || 0));
       if (dots === 1) beats *= 1.5;
@@ -2872,7 +2953,7 @@
       staves, systems, events,
       space: local.space, scale: local.scale,
       toImage: local.toImage, fromImage: local.fromImage,
-      tempo: ext.tempo || local.tempo || null,
+      tempo: pickTempo(local.tempo, ext.tempo),
       warnings: (ext.warnings || []).slice(),
       filledBars: filled
     };
@@ -2885,6 +2966,14 @@
   // ---------- the second reader's own bars, checked and repaired ----------
 
   // Bar length in beats (quarter notes) from a time signature like "3/8".
+  // A metronome mark read on the page knows its note value (a dotted
+  // quarter in 6/8); the AI reader reads the words (Allegro, Moderately) and
+  // its number when none was found here.
+  function pickTempo(local, ext) {
+    if (local && local.bpm) return ext && ext.text ? Object.assign({}, local, { text: ext.text }) : local;
+    return ext && ext.bpm ? ext : null;
+  }
+
   function timeToBeats(time) {
     const m = /^(\d+)\/(\d+)$/.exec(time || '');
     if (time === 'C') return 4;
@@ -2995,7 +3084,7 @@
     return res;
   }
 
-  const api = { recognize, rgbaToGray, noteName, mergeExternal, repairExternal, externalShifted, timeToBeats };
+  const api = { recognize, rgbaToGray, noteName, mergeExternal, repairExternal, externalShifted, timeToBeats, pickTempo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.OMR = api;
 })(typeof window !== 'undefined' ? window : this);

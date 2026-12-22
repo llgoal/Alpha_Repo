@@ -21,9 +21,10 @@ Then open <http://127.0.0.1:8787/> and press **Melody demo** or **Piano demo**, 
 - Whole, half, quarter, eighth, sixteenth and thirty-second notes, single and double dots, beams and flags.
 - Whole/half/quarter/eighth/sixteenth rests, barlines, simple chords on one stem.
 - Ledger lines above and below the staff, slightly rotated photos, uneven lighting, and phone photos of a book page whose lines bend toward the spine or the edge.
-- Chords with heads stacked in thirds (e.g. G–B–D in the left hand).
+- Chords with heads stacked in thirds (e.g. G–B–D in the left hand), and chords with a second, whose two heads sit side by side on either side of the stem (e.g. B♭–C, or B♭–C–E).
+- In a phone photo: a piano system whose brace or barline broke up is still paired by its clefs and spacing, and a key-signature flat whose thin stem broke off is still read.
 - Repeat signs and first/second endings: the music is played with its repeats (e.g. bars 1–12, then 5–10, then the second ending). In a blurred photo, repeat dots that run into the thick barline are still found from the ink, and a first ending whose repeat sign can't be seen still sends playback back.
-- A metronome mark such as "♩ = 89" above the first staff sets the playback tempo (a dotted or half note is converted to quarter beats). Without one, playback starts at ♩ = 96; the slider changes it.
+- A metronome mark such as "♩ = 89" above the first staff sets the playback tempo (a dotted or half note is converted to quarter beats). With the AI reader, a tempo word does too: Italian (Adagio, Andante, Moderato, Allegretto, Allegro, Presto…, with molto, poco, con moto…) or English (Slowly, Moderately, Brightly…). Without either, playback starts at ♩ = 96; the slider changes it.
 - When one hand's notes in a bar do not add up (a missed note or a misread value), that hand is placed by where its notes stand on the page against the other hand, so the hands stay together.
 
 Not yet: handwritten music, multiple voices on one staff, ties, triplets, repeats and dynamics. The time signature is detected but playback follows the written note values.
@@ -39,6 +40,9 @@ Accuracy on the test set (rendered with Verovio in four music fonts), as the sha
 | A user's piano screenshot (Twinkle with Alberti bass) and 4 degraded copies | 440 | 99.5% |
 | A phone photo of a printed piano book page (curved page, 5 systems, slurs, fingerings, pencil marks) | 185 | 97.8% |
 | A phone photo of a beginner piano page (Brother John, taken at an angle, shaded edge) | 40 | 97.5% |
+| A phone photo of a waltz page in F (5 systems, page bent at the top, seconds in both hands, cropped by hand) | 170 | 95.9% |
+| 12 waltz-style piano pages with seconds and thirds in both hands, eighth rests, flat and sharp keys | 1491 | 93.5% |
+| The same 12 pages as simulated phone photos | 1491 | 96.1% |
 | 60 beginner piano pieces in method-book style (public-domain Essen folk melodies with bass lines, chords, lyrics, fingering, slurs) | 3362 | 97.5% |
 | The same 60 pieces as simulated phone photos (angle, page curl, uneven light, blur, JPEG) | 3362 | 88.8% |
 
@@ -73,9 +77,10 @@ Install on a Mac (needs Python 3.11+, e.g. `brew install python@3.12`):
 bash music-sheet-player/server/install-mac.sh
 ```
 
-It installs homr into `~/.scorelens/venv`, starts the server on port 8765 at every login, (with `AUTO_UPDATE=1` in front, it also checks GitHub every 10 minutes for new commits of the checked-out branch, fast-forward only, restarting the server when its files changed; log in `~/.scorelens/update.log`), and prints the link to open (with `#key=…`, which the app remembers; the API refuses requests without the key). On the home network use `http://<mac-name>.local:8765/`. To reach it from anywhere, install Tailscale and run `tailscale funnel --bg 8765` (in the Mac App Store version the command is `/Applications/Tailscale.app/Contents/MacOS/Tailscale`).
+It installs homr into `~/.scorelens/venv`, starts the server on port 8765 at every login, (with `AUTO_UPDATE=1` in front, it also checks GitHub every 10 minutes for new commits of the checked-out branch, fast-forward only, restarting the server when its files changed; log in `~/.scorelens/update.log`), and prints the link to open (with `#key=…`) and an 8-digit PIN (`~/.scorelens/pin`; on first start it takes Frame Studio's PIN when that is installed, so one number opens both). A new phone or computer types the PIN once in the box the app shows; the server then keeps the key in an HttpOnly cookie for 400 days, which Safari does not clear when it clears a site's stored data after 7 days away. Ten wrong PINs from one address lock that address out for 15 minutes. The API refuses requests without the key. When the AI reader is off (no key, or the computer does not answer), the app says so under the picture until it is fixed. On the home network use `http://<mac-name>.local:8765/`. To reach it from anywhere, install Tailscale and run `tailscale funnel --bg 8765` (in the Mac App Store version the command is `/Applications/Tailscale.app/Contents/MacOS/Tailscale`).
 
-- `server/server.py` – static files plus `POST /api/recognize` (image in, result JSON out) and `GET /api/health`; one page at a time.
+- `server/server.py` – static files plus `POST /api/recognize` (image in, result JSON out), `POST /api/login` (PIN in, key out) and `GET /api/health`; one page at a time.
+- `server/tempo_text.py` – the tempo words and metronome numbers above the first staff, read with RapidOCR (installed with homr; about 0.4 s a page).
 - `server/musicxml_events.py` – homr's MusicXML to the app's result shape: hands, chords, ties, repeats and endings, note positions on the image. Tests: `python3 -m unittest discover music-sheet-player/server/tests`.
 
 homr is AGPL-3.0: fine for your own use; offering the server to the public means publishing its source.
