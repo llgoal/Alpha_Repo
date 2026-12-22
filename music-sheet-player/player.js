@@ -81,8 +81,12 @@
       for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
     }
     reverb.buffer = ir;
-    comp.threshold.value = -14;
-    comp.ratio.value = 3;
+    // Only the loudest chords are held back, so that soft and loud stay
+    // apart.
+    comp.threshold.value = -6;
+    comp.knee.value = 6;
+    comp.ratio.value = 12;
+    comp.attack.value = 0.002;
     input.connect(dry);
     input.connect(reverb);
     reverb.connect(wet);
@@ -107,15 +111,19 @@
     }));
   }
 
-  function playNote(midi, when, seconds, velocity = 0.9) {
+  // seconds: how long the key is held. velocity: loudness as an amplitude.
+  // options.damp: how fast the sound stops after that (seconds; a staccato
+  // note stops at once), options.db: how hard the key is struck against mf
+  // (a soft note is also darker).
+  function playNote(midi, when, seconds, velocity = 0.9, options = {}) {
     midi = Math.max(21, Math.min(108, midi));
     const sm = nearestSample(midi);
     const buf = buffers.get(sm);
     if (!(buf instanceof AudioBuffer)) return null;
     const start = Math.max(ctx.currentTime + 0.01, when);
     // Damper: the note rings a little past its written length.
-    const release = midi > 84 ? 0.3 : midi > 60 ? 0.5 : 0.75;
-    const stopAt = Math.min(start + buf.duration, start + Math.max(0.12, seconds) + release);
+    const release = options.damp != null ? options.damp : midi > 84 ? 0.3 : midi > 60 ? 0.5 : 0.75;
+    const stopAt = Math.min(start + buf.duration, start + Math.max(options.damp != null ? 0.05 : 0.12, seconds) + release);
     const src = ctx.createBufferSource();
     const gain = ctx.createGain();
     src.buffer = buf;
@@ -123,7 +131,16 @@
     gain.gain.setValueAtTime(velocity, start);
     gain.gain.setValueAtTime(velocity, Math.max(start, stopAt - release));
     gain.gain.exponentialRampToValueAtTime(0.0001, stopAt);
-    src.connect(gain);
+    let filter = null;
+    if (options.db != null && options.db < -2.5) {
+      filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.Q.value = 0.5;
+      const pitch = 440 * Math.pow(2, (midi - 69) / 12);
+      filter.frequency.value = Math.min(ctx.sampleRate * 0.45, Math.max(4 * pitch, 14000 * Math.pow(2, options.db / 5)));
+      src.connect(filter);
+      filter.connect(gain);
+    } else src.connect(gain);
     gain.connect(getOutput());
     src.start(start);
     src.stop(stopAt + 0.05);
@@ -131,6 +148,7 @@
     src.onended = () => {
       active = active.filter(s => s !== src);
       src.disconnect();
+      if (filter) filter.disconnect();
       gain.disconnect();
     };
     return src;

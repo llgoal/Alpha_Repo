@@ -19,6 +19,7 @@
     --staff: rgba(36, 92, 160, 0.55);
     --head: rgba(36, 92, 160, 0.9);
     --play: #d9480f;
+    --mark: #7a3e9d;
     --warn: #8a5a00;
     --warn-bg: #fbf0d4;
     --shadow: 0 1px 2px rgba(40, 30, 10, .06), 0 6px 24px rgba(40, 30, 10, .06);
@@ -27,7 +28,7 @@
     :root:not([data-theme="light"]) {
       --bg: #17150f; --paper: #211e17; --ink: #efe9dd; --muted: #a59d8e; --line: #3a352b;
       --accent: #e07a5f; --accent-ink: #1a0f0b; --accent-soft: #3d2620;
-      --staff: rgba(110, 170, 240, 0.6); --head: rgba(110, 170, 240, 0.95); --play: #ff8a4c;
+      --staff: rgba(110, 170, 240, 0.6); --head: rgba(110, 170, 240, 0.95); --play: #ff8a4c; --mark: #c79be6;
       --warn: #f0c36a; --warn-bg: #3a2f14; --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 24px rgba(0,0,0,.25);
       color-scheme: dark;
     }
@@ -35,7 +36,7 @@
   :root[data-theme="dark"] {
     --bg: #17150f; --paper: #211e17; --ink: #efe9dd; --muted: #a59d8e; --line: #3a352b;
     --accent: #e07a5f; --accent-ink: #1a0f0b; --accent-soft: #3d2620;
-    --staff: rgba(110, 170, 240, 0.6); --head: rgba(110, 170, 240, 0.95); --play: #ff8a4c;
+    --staff: rgba(110, 170, 240, 0.6); --head: rgba(110, 170, 240, 0.95); --play: #ff8a4c; --mark: #c79be6;
     --warn: #f0c36a; --warn-bg: #3a2f14; --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 24px rgba(0,0,0,.25);
     color-scheme: dark;
   }
@@ -67,6 +68,8 @@
   .tempo { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
   .tempo input { width: 120px; accent-color: var(--accent); }
   .tempo output { font-variant-numeric: tabular-nums; color: var(--ink); min-width: 4.5em; }
+  .check { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; min-height: 42px; cursor: pointer; }
+  .check input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
   select { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); min-height: 42px; }
   .stage { margin-top: 14px; padding: 12px; position: relative; }
   .drop {
@@ -107,6 +110,9 @@
     font-variant-numeric: tabular-nums;
   }
   .chip small { color: var(--muted); font-weight: 400; margin-left: 4px; }
+  .chip i { font-style: normal; color: var(--mark); margin-left: 3px; font-weight: 600; }
+  .chip.on i { color: #fff; }
+  .chip.mark { border-color: transparent; background: none; color: var(--mark); padding: 4px 3px; cursor: default; font-style: italic; }
   .chip.rest { color: var(--muted); border-style: dashed; }
   .chip.bar { border: none; background: none; padding: 4px 2px; color: var(--line); cursor: default; }
   .chip.on { background: var(--play); border-color: var(--play); color: #fff; }
@@ -159,6 +165,10 @@
       <option value="treble">Treble clef</option>
       <option value="bass">Bass clef</option>
     </select>
+    <label class="check" title="Loud and soft, short notes, holds, slowing down and the beat of the bar, as printed. Off: every note alike.">
+      <input id="exprChk" type="checkbox" checked>
+      Expression
+    </label>
     <button class="btn primary" id="playBtn" type="button" disabled>
       <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>
       <span id="playLabel">Play</span>
@@ -197,16 +207,21 @@
   <h2>Tips for a good read</h2>
   <ul class="help">
     <li>Reads printed staves: treble or bass clef, key and time signatures, whole to sixteenth notes, dots, accidentals, rests and simple chords. Piano music (treble and bass staves joined by a brace) plays both hands together.</li>
+    <li>Plays the marks it finds: staccato dots, accents, tenuto, holds, p to f, crescendo and diminuendo (hairpins, and with the AI reader the words too), rit. and a tempo, slurs. Each bar has its strong and weak beats. Turn this off with Expression. Purple shows what was found.</li>
+    <li>Plays repeats with any number of endings (1. 2. 3., or 1.2. and 3.). With the AI reader also "Play 3 times", D.C. and D.S., Fine and Coda, 8va, grace notes and trills.</li>
     <li>Shoot straight at the page with the staves level and filling the frame, in even light without shadows.</li>
     <li>Not yet supported in the browser: handwritten music, two melodies on one staff, ties and triplets. With the AI reader on your own computer, ties, triplets and two voices are read too.</li>
   </ul>
 
-  <footer>Piano sound: Salamander Grand Piano by Alexander Holm, CC BY 3.0. Recognition runs in your browser, and on your own computer when the AI reader is on; images go nowhere else. Build 96cc2d61.</footer>
+  <footer>Piano sound: Salamander Grand Piano by Alexander Holm, CC BY 3.0. Recognition runs in your browser, and on your own computer when the AI reader is on; images go nowhere else. Build 815a1385.</footer>
 </div>
 
 <script src="piano-samples.js"></script>
-<script src="player.js?v=3aa40c3c"></script>
-<script src="omr.js?v=d8752303"></script>
+<script src="player.js?v=99b2b2a8"></script>
+<script src="marks.js?v=741a37fb"></script>
+<script src="order.js?v=0f682448"></script>
+<script src="expression.js?v=a25f52e4"></script>
+<script src="omr.js?v=815a1385"></script>
 <script>
 (function () {
   'use strict';
@@ -512,22 +527,11 @@
       const resumeAt = currentBeat();
       setBusy(null);
       if (!srv.events.some(e => e.type === 'note')) throw new Error('no notes');
-      // Positions back to this image's scale.
-      if (p.f < 1) for (const ev of srv.events) {
-        if (ev.x != null) { ev.x /= p.f; ev.y /= p.f; }
-        for (const q of ev.pitches || []) if (q.x != null) { q.x /= p.f; q.y /= p.f; }
-      }
       stop();
-      // Usually its own bars, repeats and endings are right and are kept
-      // (with misread note values put right). When its hands drift into
-      // different bars of the page, its notes go on this page's barlines.
-      const shifted = OMR.externalShifted ? OMR.externalShifted(local, srv) : -1;
-      const merged = shifted >= 2 ? OMR.mergeExternal(local, srv) : null;
-      const own = merged ? null : (OMR.repairExternal ? OMR.repairExternal(srv) : srv);
-      result = merged || mergeServerResult(local, own);
+      result = OMR.combine(local, srv, p.f);
       if (resumeAt == null) applyTempo(result);
       const notes = result.events.filter(e => e.type === 'note').length;
-      const nFix = merged ? merged.filledBars : own && own.fixedValues;
+      const nFix = result.fixedBars;
       const fixed = nFix ? ` ${nFix} bar${nFix > 1 ? 's' : ''} put right.` : '';
       $('handSel').hidden = !hasHands();
       $('playBtn').disabled = false;
@@ -540,59 +544,6 @@
       setBusy(null);
       setStatus(base + ' (The AI reader could not read it: ' + (e.message || e) + ')');
     }
-  }
-
-  // Fallback when the staves found here do not fit the server's notes: its
-  // own timing, drawn over those staves. Everything is put in image
-  // coordinates; each note goes to the nearest staff of its hand.
-  function mergeServerResult(local, srv) {
-    const res = Object.assign({}, srv);
-    res.tempo = OMR.pickTempo ? OMR.pickTempo(local.tempo, srv.tempo) : (srv.tempo || local.tempo || null);
-    res.toImage = (x, y) => ({ x, y });
-    res.scale = 1;
-    res.space = local.space / (local.scale || 1);
-    if (local.staves.length && local.toImage) {
-      // A staff this browser did not pair into a piano system takes its
-      // hand from the AI reader's staff with the same clef, so a left-hand
-      // chord above its staff is not put on the right hand's staff.
-      const handOfClef = {};
-      for (const t of srv.staves || []) if (t.hand && t.clef) handOfClef[t.clef] = handOfClef[t.clef] && handOfClef[t.clef] !== t.hand ? 'both' : t.hand;
-      res.staves = local.staves.map(s => {
-        const a = local.toImage(s.left, s.lines[0][0]), b = local.toImage(s.right, s.lines[0][1]);
-        const guess = handOfClef[s.clef];
-        const hand = s.hand || (guess === 'right' || guess === 'left' ? guess : null);
-        // Clef, key and time as the AI reader read them.
-        const es = (srv.staves || []).find(t => hand && t.hand === hand) || ((srv.staves || []).length === 1 ? srv.staves[0] : null);
-        return Object.assign({}, s, es ? { clef: es.clef || s.clef, key: es.key || s.key, time: es.time || s.time } : {}, {
-          hand,
-          left: a.x, right: b.x,
-          lines: s.lines.map(([yl, yr]) => [local.toImage(s.left, yl).y, local.toImage(s.right, yr).y])
-        });
-      });
-      // Neighbouring unpaired staves that now read right hand over left
-      // hand are one piano system.
-      res.systems = [];
-      for (const sy of local.systems || []) {
-        const prev = res.systems[res.systems.length - 1];
-        const lone = sy.staves.length === 1 && prev && prev.staves.length === 1 && !local.staves[prev.staves[0]].hand && !local.staves[sy.staves[0]].hand;
-        if (lone && res.staves[prev.staves[0]].hand === 'right' && res.staves[sy.staves[0]].hand === 'left') res.systems[res.systems.length - 1] = Object.assign({}, prev, { staves: [prev.staves[0], sy.staves[0]] });
-        else res.systems.push(sy);
-      }
-      const mid = (s, x) => { const t = (x - s.left) / Math.max(1, s.right - s.left); return (s.lines[2][0] * (1 - t) + s.lines[2][1] * t); };
-      for (const ev of res.events) {
-        if (ev.y == null) { ev.staff = res.staves.findIndex(s => s.hand === ev.hand); if (ev.staff < 0) ev.staff = 0; continue; }
-        let best = -1, bestD = Infinity;
-        res.staves.forEach((s, i) => {
-          if (ev.hand && s.hand && s.hand !== ev.hand) return;
-          const d = Math.abs(mid(s, ev.x) - ev.y);
-          if (d < bestD) { bestD = d; best = i; }
-        });
-        if (best >= 0) ev.staff = best;
-      }
-      // Notes listed staff by staff in reading order.
-      res.events = res.events.slice().sort((a, b) => (a.staff - b.staff) || (a.start - b.start));
-    }
-    return res;
   }
 
   // A manual clef choice re-spells every note on the staff from its line position.
@@ -647,6 +598,43 @@
     return out.join(', ');
   }
 
+  // The signs at a note, as shown on its chip and in words.
+  const SIGNS = {
+    staccato: ['•', 'staccato (short)'], staccatissimo: ['▾', 'staccatissimo (very short)'], tenuto: ['–', 'tenuto (full length)'],
+    portato: ['–•', 'portato'], accent: ['>', 'accent'], marcato: ['^', 'strong accent'], fermata: ['hold', 'fermata (hold)'],
+    breath: [',', 'breath'], arpeggio: ['roll', 'rolled chord'], trill: ['tr', 'trill'], mordent: ['mordent', 'mordent'], turn: ['turn', 'turn']
+  };
+  const signsOf = ev => (ev.art || []).map(a => SIGNS[a]).filter(Boolean);
+  // A mark between the notes, in a few words.
+  function markLabel(m) {
+    if (m.kind === 'dyn') return m.text;
+    if (m.kind === 'cresc') return m.to ? '< louder' : 'cresc.';
+    if (m.kind === 'dim') return m.to ? '> softer' : 'dim.';
+    if (m.kind === 'pass') return (m.levels[1] ? `1st time ${m.levels[1]}, ` : '') + `2nd time ${m.levels[2]}`;
+    return { rit: 'rit.', accel: 'accel.', atempo: 'a tempo' }[m.kind] || '';
+  }
+  // "12 staccato, 2 accents, 3 hairpins, p mp f, rit."
+  function markText() {
+    if (!result.bars) return '';
+    const count = new Map();
+    for (const ev of result.events) for (const a of ev.art || []) count.set(a, (count.get(a) || 0) + 1);
+    const out = [...count].map(([a, n]) => `${n} ${a}`);
+    const marks = ScoreExpression.marksAt(result);
+    const hairpins = marks.filter(m => (m.kind === 'cresc' || m.kind === 'dim') && m.to).length;
+    if (hairpins) out.push(`${hairpins} hairpin${hairpins > 1 ? 's' : ''}`);
+    const words = [...new Set(marks.filter(m => !((m.kind === 'cresc' || m.kind === 'dim') && m.to)).map(markLabel))].filter(Boolean);
+    if (words.length) out.push(words.join(' '));
+    return escapeHtml(out.join(', '));
+  }
+  // How the bar is counted: ", ONE two three".
+  function beatText(time) {
+    if (!result.bars) return '';
+    const met = ScoreExpression.metre(time && time !== 'digits' ? time : null, result.barLength);
+    const names = ['one', 'two', 'three', 'four', 'five', 'six', 'seven'];
+    if (met.weights.length < 2 || met.weights.length > 7) return '';
+    return ', ' + met.weights.map((w, i) => (w === 'strong' ? names[i].toUpperCase() : names[i])).join(' ');
+  }
+
   function renderResult() {
     const area = $('resultArea');
     if (!result || !result.staves.length) { area.hidden = true; return; }
@@ -659,10 +647,11 @@
     const facts = [
       ['Clef', hasHands() ? 'Treble + bass (piano, both hands)' : clefs.join(' + ')],
       ['Key', keyText(s0.key)],
-      ['Time', time === 'C' ? 'C (4/4)' : /^\d+\/\d+$/.test(time || '') ? time + (result.pickup ? ', starts with a pickup' : '') : time ? 'Detected (plays written note values)' : 'Not marked'],
+      ['Time', (time === 'C' ? 'C (4/4)' : /^\d+\/\d+$/.test(time || '') ? time + (result.pickup ? ', starts with a pickup' : '') : time ? 'Detected (plays written note values)' : 'Not marked') + beatText(time)],
       ...(server.ok || server.problem ? [['Reader', result.engine === 'homr' ? 'AI reader (homr)' : server.problem ? 'In the browser (AI reader off)' : 'In the browser']] : []),
       ['Tempo', result.tempo ? (result.tempo.text ? `${escapeHtml(result.tempo.text)} (♩ = ${result.tempo.bpm})` : `♩ = ${result.tempo.bpm} (from the score)`) : `Not marked (♩ = ${defaultTempo(result)})`],
       ...(result.repeats ? [['Repeats', 'Plays bars ' + spans(result.playOrder)]] : []),
+      ...(markText() ? [['Marks', markText()]] : []),
       ['Notes', String(noteEvents.length)],
       ['Length', `${+totalBeats.toFixed(2)} beats`]
     ];
@@ -674,6 +663,10 @@
     box.innerHTML = '';
     const systems = result.systems && result.systems.length ? result.systems : result.staves.map((_, i) => ({ staves: [i] }));
     const multi = systems.length > 1;
+    // The marks go in the first row of their line, before the note they
+    // stand at (a hand's own marks in that hand's row).
+    const marks = result.bars ? ScoreExpression.marksAt(result) : [];
+    const shown = new Set();
     systems.forEach((sys, si) => {
       for (const idx of sys.staves) {
         const st = result.staves[idx];
@@ -695,14 +688,23 @@
             row.appendChild(bar);
           }
           lastMeasure = ev.measure;
+          for (const m of marks) {
+            if (shown.has(m) || ev.bar == null || (m.hand ? m.hand !== st.hand : idx !== sys.staves[0])) continue;
+            if (m.bar > ev.bar || (m.bar === ev.bar && m.off > ev.off + 1e-6)) continue;
+            shown.add(m);
+            const el = document.createElement('span');
+            el.className = 'chip mark'; el.textContent = markLabel(m);
+            row.appendChild(el);
+          }
           const chip = document.createElement('button');
           chip.type = 'button';
           chip.className = 'chip' + (ev.type === 'rest' ? ' rest' : '');
           chip.dataset.i = i;
           if (ev.type === 'note') {
             const names = ev.pitches.map(p => prettyName(p.name)).join('+');
-            chip.innerHTML = `${names}<small>${durName(ev)}</small>`;
-            chip.title = ev.pitches.map(p => SOLFEGE[p.midi % 12]).join(' ');
+            const signs = signsOf(ev);
+            chip.innerHTML = `${names}${signs.map(g => `<i>${escapeHtml(g[0])}</i>`).join('')}<small>${durName(ev)}</small>`;
+            chip.title = [ev.pitches.map(p => SOLFEGE[p.midi % 12]).join(' '), ...signs.map(g => g[1])].join(', ');
           } else {
             chip.innerHTML = `Rest<small>${durName(ev)}</small>`;
           }
@@ -743,6 +745,7 @@
     const staffColor = cssVar('--staff') || 'rgba(36,92,160,.55)';
     const headColor = cssVar('--head') || 'rgba(36,92,160,.9)';
     const playColor = cssVar('--play') || '#d9480f';
+    const markColor = '#7a3e9d'; // on the white page, whatever the theme
     g.lineWidth = Math.max(1, D * 0.08);
     g.strokeStyle = staffColor;
     for (const s of r.staves) {
@@ -754,6 +757,7 @@
     const font = Math.max(10, Math.round(D * 0.9));
     g.font = `600 ${font}px Inter, system-ui, sans-serif`;
     g.textAlign = 'center';
+    drawMarks(r, D, markColor);
     r.events.forEach((ev, i) => {
       const on = current.has(i);
       const col = on ? playColor : headColor;
@@ -771,7 +775,8 @@
         const yBottom = s && s.lines ? Math.max(s.lines[4][0], s.lines[4][1]) : ev.y;
         const lowest = Math.max(yBottom, ...ev.pitches.map(p => p.y));
         const t = r.toImage(ev.x, lowest + r.space * 2.4);
-        drawLabel(prettyName(ev.pitches[ev.pitches.length - 1].name), t.x, t.y, col, font, on);
+        const signs = signsOf(ev).map(q => q[0]).join(' ');
+        drawLabel(prettyName(ev.pitches[ev.pitches.length - 1].name), t.x, t.y, col, font, on, signs, markColor);
       } else {
         if (ev.x == null) return;
         const c = r.toImage(ev.x, ev.y);
@@ -784,15 +789,40 @@
     });
   }
 
-  function drawLabel(text, x, y, color, font, on) {
-    const w = g.measureText(text).width + font * 0.6;
+  // What was found between the notes: hairpins as two lines, letters and
+  // words in a box.
+  function drawMarks(r, D, color) {
+    g.strokeStyle = color;
+    for (const m of r.marks || []) {
+      if (m.kind === 'sign' || m.unplaced) continue;
+      const a = r.toImage(m.x0, m.y0), b = r.toImage(m.x1, m.y1);
+      if (m.kind === 'hairpin') {
+        const half = (m.open || r.space) / 2 / r.scale, up = m.type === 'cresc';
+        g.lineWidth = Math.max(2, D * 0.16);
+        for (const s of [-1, 1]) {
+          g.beginPath();
+          g.moveTo(a.x, a.y + (up ? 0 : s * half)); g.lineTo(b.x, b.y + (up ? s * half : 0));
+          g.stroke();
+        }
+      } else {
+        g.lineWidth = Math.max(1.5, D * 0.1);
+        roundRect(a.x - D * 0.35, Math.min(a.y, b.y) - D * 0.35, b.x - a.x + D * 0.7, Math.abs(b.y - a.y) + D * 0.7, D * 0.35);
+        g.stroke();
+      }
+    }
+  }
+
+  function drawLabel(text, x, y, color, font, on, signs = '', signColor = color) {
+    const tw = g.measureText(text).width, sw = signs ? g.measureText(' ' + signs).width : 0;
+    const w = tw + sw + font * 0.6;
     const h = font * 1.35;
     g.fillStyle = on ? color : 'rgba(255,255,255,0.88)';
     roundRect(x - w / 2, y - h / 2, w, h, h * 0.3);
     g.fill();
     g.fillStyle = on ? '#fff' : color;
     g.textBaseline = 'middle';
-    g.fillText(text, x, y + 1);
+    g.fillText(text, x - sw / 2, y + 1);
+    if (signs) { g.fillStyle = on ? '#fff' : signColor; g.fillText(signs, x + tw / 2 + font * 0.12, y + 1); }
   }
 
   function roundRect(x, y, w, h, r) {
@@ -816,6 +846,9 @@
   // ---------- playback ----------
 
   function secondsPerBeat() { return 60 / Number($('tempo').value); }
+  // Loudness in dB (0: a plain mf note) as an amplitude; the left hand
+  // stays a little under the melody.
+  function loudnessOf(ev, db) { return (ev.hand === 'left' ? 0.625 : 0.75) * Math.pow(10, db / 20); }
 
   // fromBeat: carry on from there (used when a better reading comes in).
   async function play(fromBeat = 0, note = '') {
@@ -839,32 +872,19 @@
     }
     if (playing !== request) return; // stopped or restarted while loading
     const ctx = PianoPlayer.context;
-    const spb = secondsPerBeat();
-    const startAt = ctx.currentTime + 0.15 - fromBeat * spb;
-    const schedule = [];
-    // Each event carries its start in beats; both hands of a piano system
-    // start together, so they are simply scheduled at their own times.
-    let seq = 0, end = 0;
-    // A bar inside a repeat has more than one start.
-    events.forEach((ev, i) => {
-      const beats = ev.starts && ev.starts.length ? ev.starts : [ev.start != null ? ev.start : seq];
-      seq = beats[0] + ev.beats;
-      if (!wanted(ev)) return;
-      for (const beat of beats) {
-        if (beat < fromBeat - 1e-6) continue;
-        const t = beat * spb, dur = ev.beats * spb;
-        if (ev.type === 'note') {
-          const vel = (ev.hand === 'left' ? 0.75 : 0.9) / Math.sqrt(ev.pitches.length);
-          for (const p of ev.pitches) PianoPlayer.playNote(p.midi, startAt + t, dur * 0.95, vel);
-        }
-        schedule.push({ i, start: startAt + t, end: startAt + t + dur });
-        end = Math.max(end, t + dur);
-      }
-    });
-    const t = end;
+    // What is struck when, how loud and how long: expression.js.
+    const perf = ScoreExpression.perform(result, { spb: secondsPerBeat(), expression: $('exprChk').checked });
+    const from = perf.clock.at(fromBeat);
+    const startAt = ctx.currentTime + 0.15 - from;
+    for (const n of perf.notes) {
+      const ev = events[n.i];
+      if (n.at < from - 1e-3 || !wanted(ev)) continue;
+      PianoPlayer.playNote(n.midi, startAt + n.at, n.len, loudnessOf(ev, n.db), { damp: n.damp, db: n.db });
+    }
+    const schedule = perf.spans.filter(s => s.beat >= fromBeat - 1e-6 && wanted(events[s.i])).map(s => ({ i: s.i, start: startAt + s.start, end: startAt + s.end }));
+    playing.clock = perf.clock;
     playing.startAt = startAt;
-    playing.end = startAt + t;
-    playing.schedule = schedule;
+    playing.end = Math.max(startAt + from, ...schedule.map(s => s.end));
     setStatus(`Playing (♩ = ${$('tempo').value})${note}`);
     const tick = () => {
       if (playing !== request) return;
@@ -887,8 +907,12 @@
       await PianoPlayer.load(ev.pitches.map(p => p.midi));
     } catch (e) { setStatus('Could not load the piano sound: ' + (e.message || e), true); return; }
     const ctx = PianoPlayer.context;
-    const dur = Math.max(0.4, ev.beats * secondsPerBeat());
-    for (const p of ev.pitches) PianoPlayer.playNote(p.midi, ctx.currentTime + 0.02, dur, 0.9 / Math.sqrt(ev.pitches.length));
+    // The note as it sounds in the piece, with its signs.
+    const perf = ScoreExpression.perform(result, { spb: secondsPerBeat(), expression: $('exprChk').checked });
+    const span = perf.spans.find(s => s.i === i);
+    const mine = span ? perf.notes.filter(n => n.i === i && n.at < span.end - 1e-3 && n.at > span.start - 0.5) : [];
+    const t0 = Math.min(...mine.map(n => n.at)), dur = span ? Math.max(0.4, span.end - span.start) : 0.4;
+    for (const n of mine) PianoPlayer.playNote(n.midi, ctx.currentTime + 0.02 + n.at - t0, n.damp == null ? Math.max(0.4, n.len) : n.len, loudnessOf(ev, Math.max(-6, n.db)), { damp: n.damp, db: n.db });
     setCurrent([i]);
     setTimeout(() => { if (!playing && current.has(i)) setCurrent([]); }, dur * 1000 + 300);
   }
@@ -904,7 +928,7 @@
   // The beat now sounding, or null when not playing.
   function currentBeat() {
     if (!playing || playing.startAt == null || !PianoPlayer.context) return null;
-    return Math.max(0, (PianoPlayer.context.currentTime - playing.startAt) / secondsPerBeat());
+    return Math.max(0, playing.clock.beatAt(PianoPlayer.context.currentTime - playing.startAt));
   }
   function pause() {
     const beat = currentBeat();
@@ -932,6 +956,7 @@
   $('stopBtn').addEventListener('click', () => { stop(); resetPause(); setStatus('Stopped.'); });
   $('tempo').addEventListener('input', () => { $('tempoOut').textContent = '♩ = ' + $('tempo').value; });
   $('tempo').addEventListener('change', () => { if (playing) { const b = currentBeat(); stop(); play(b || 0); } });
+  $('exprChk').addEventListener('change', () => { if (playing) { const b = currentBeat(); stop(); play(b || 0); } });
   $('clefSel').addEventListener('change', runRecognition);
   $('fileInput').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });
   $('cameraInput').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });

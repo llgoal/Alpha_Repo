@@ -10,6 +10,11 @@
 (function (global) {
   'use strict';
 
+  // Hairpins, dynamics and signs at the notes are read by marks.js.
+  const Marks = typeof module !== 'undefined' && module.exports ? require('./marks.js') : global.ScoreMarks;
+  // The playing order (repeats, endings, D.C.) is worked out by order.js.
+  const Order = typeof module !== 'undefined' && module.exports ? require('./order.js') : global.ScoreOrder;
+
   // ---------- image helpers ----------
 
   function rgbaToGray(rgba, width, height) {
@@ -421,6 +426,8 @@
     result.systems = findSystems(ctx, staves, result.staves);
     result.tempo = findTempo(ctx, staves[0]);
     computeTimeline(result);
+    result.marks = Marks ? Marks.find(ctx, result, posY) : [];
+    for (const e of result.events) for (const p of e.pitches || []) delete p.head;
     // A time signature read as numbers must agree with the bars' contents.
     for (const st of result.staves) if (/^\d+\/\d+$/.test(st.time || '') && Math.abs(timeToBeats(st.time) - result.barLength) > 1e-6) st.time = 'digits';
     // Map coordinates back to the input image.
@@ -2352,8 +2359,32 @@
     return out;
   }
 
-  // First and second endings: a bracket above the staff (a long thin line
-  // with a short hook down at its left end), usually numbered "1." / "2.".
+  // The numbers at an ending, starting from its first digit: "1.", "1.2.",
+  // "1, 2, 3." or "1.-3.". Returns the times through that take it, or null.
+  function readEndingNumbers(ctx, first) {
+    const { comps } = ctx;
+    const H = first.h;
+    const a = readDigit(ctx, first);
+    if (a.err >= 0.3 || !(a.digit > 0)) return null;
+    const nums = [a.digit];
+    let last = first, dash = false;
+    for (;;) {
+      const next = comps.filter(c => c && c.minX > last.maxX && c.minX - last.maxX < 1.6 * H && c.h >= 0.75 * H && c.h <= 1.3 * H && c.w < 1.1 * H &&
+        Math.abs(c.maxY - last.maxY) < 0.3 * H).sort((p, q) => p.minX - q.minX)[0];
+      if (!next) break;
+      const d = readDigit(ctx, next);
+      if (d.err >= 0.3 || d.digit <= nums[nums.length - 1] || d.digit > 8) break;
+      // A dash between them: from ... to.
+      dash = comps.some(c => c && c.minX > last.maxX && c.maxX < next.minX && c.h <= 0.3 * H && c.w >= 0.25 * H && c.w >= 1.6 * c.h && Math.abs(c.cy - (last.minY + last.maxY) / 2) < 0.3 * H);
+      if (dash) for (let n = nums[nums.length - 1] + 1; n < d.digit; n++) nums.push(n);
+      nums.push(d.digit);
+      last = next;
+    }
+    return nums;
+  }
+
+  // Endings: a bracket above the staff (a long thin line with a short hook
+  // down at its left end), numbered "1.", "2.", "1.2." and so on.
   function findVoltas(ctx, staff) {
     const { comps, bin, w, h, D } = ctx;
     const out = [];
@@ -2410,7 +2441,8 @@
         }
         if (hook < 0.8 * D) continue;
         // The number just under the line near the left end.
-        const digit = comps.find(d => d && d.minX > x0 && d.minX < x0 + 2.5 * D && d.minY > y && d.minY < y + 1.5 * D && d.h >= 0.6 * D && d.h <= 2.2 * D && d.w < 1.5 * D);
+        const digit = comps.filter(d => d && d.minX > x0 && d.minX < x0 + 2.5 * D && d.minY > y && d.minY < y + 1.5 * D && d.h >= 0.6 * D && d.h <= 2.2 * D && d.w < 1.5 * D)
+          .sort((p, q) => p.minX - q.minX)[0];
         // A beam's end stem looks like a hook too, but has no number and
         // ends on a notehead.
         if (!digit) continue;
@@ -2418,13 +2450,12 @@
         let head = 0;
         for (let xx = Math.round(x0 - D); xx <= x0 + D; xx++) if (ink(xx, Math.round(end - 0.3 * D))) head++;
         if (head > 0.8 * D) continue;
-        const num = readDigit(ctx, digit);
-        out.push({ x0, x1, y, number: num.err < 0.3 && num.digit > 0 ? num.digit : null });
+        out.push({ x0, x1, y, numbers: readEndingNumbers(ctx, digit) });
       }
     }
     out.sort((p, q) => p.x0 - q.x0);
-    dbg('voltas', staff.index, out.map(v => Math.round(v.x0) + '-' + Math.round(v.x1) + '#' + v.number).join(' '));
-    return out.map(v => ({ x0: v.x0, x1: v.x1, number: v.number }));
+    dbg('voltas', staff.index, out.map(v => Math.round(v.x0) + '-' + Math.round(v.x1) + '#' + v.numbers).join(' '));
+    return out.map(v => ({ x0: v.x0, x1: v.x1, numbers: v.numbers }));
   }
 
 
@@ -2479,13 +2510,17 @@
     return systems;
   }
 
+  // An event's beats inside its own bar (a note tied over the bar line
+  // sounds longer than it is written there).
+  const inBar = e => (e.written != null ? e.written : e.beats);
+
   // The usual bar length: the most common total of a staff's bar.
   function typicalBarLength(events) {
     const sums = new Map();
     for (const e of events) {
       if (e.wholeRest) continue;
       const key = e.staff + ':' + e.measure;
-      const v = e.at != null ? Math.max(sums.get(key) || 0, e.at + e.beats) : (sums.get(key) || 0) + e.beats;
+      const v = e.at != null ? Math.max(sums.get(key) || 0, e.at + inBar(e)) : (sums.get(key) || 0) + inBar(e);
       sums.set(key, v);
     }
     const count = new Map();
@@ -2527,7 +2562,7 @@
         // A list whose places in the bar are already known (from the other
         // reader) lasts to its last end; otherwise its values add up.
         const timed = l => l.length && l.every(e => e.at != null);
-        const sums = lists.map(l => (timed(l) ? Math.max(...l.map(e => e.at + e.beats)) : l.reduce((a, e) => a + e.beats, 0)));
+        const sums = lists.map(l => (timed(l) ? Math.max(...l.map(e => e.at + inBar(e))) : l.reduce((a, e) => a + inBar(e), 0)));
         const filled = lists.map((l, i) => i).filter(i => lists[i].length);
         let len, refList = -1;
         // A hand with only rests in this bar does not set its length when the
@@ -2550,7 +2585,7 @@
         // Onsets from note values.
         for (const l of lists) {
           if (timed(l)) { for (const e of l) e.off = e.at; l.sort((a, b) => a.off - b.off || a.x - b.x); continue; }
-          let t = 0; for (const e of l) { e.off = t; t += e.beats; }
+          let t = 0; for (const e of l) { e.off = t; t += inBar(e); }
         }
         // A hand that does not add up: place it by x against the other.
         const x0 = m > 0 && rb[m - 1] != null ? rb[m - 1] : left, x1 = rb[m] != null ? rb[m] : right;
@@ -2592,66 +2627,34 @@
       measures.push(...sysMeasures);
       sys.measures = sysMeasures.length;
     }
-    // Number the endings: as printed, else counting on from the last one.
-    let lastVolta = null, lastNumber = 0;
-    measures.forEach((g, i) => {
-      if (!g.volta) return;
-      if (g.volta !== lastVolta) {
-        const prev = i > 0 ? measures[i - 1] : null;
-        lastNumber = g.volta.number || (prev && prev.volta ? lastNumber + 1 : 1);
-        lastVolta = g.volta;
+    // The bars, with what is printed at them; endings are numbered and the
+    // playing order is worked out from these.
+    const voltas = [];
+    const bars = measures.map(g => {
+      const bar = { len: g.len, startRepeat: !!g.startRepeat, endRepeat: !!g.endRepeat };
+      if (g.volta) {
+        if (!voltas.includes(g.volta)) voltas.push(g.volta);
+        bar.volta = voltas.indexOf(g.volta) + 1;
+        if (g.volta.numbers) bar.numbers = g.volta.numbers.slice();
       }
-      g.ending = lastNumber;
+      return bar;
     });
     // A first ending runs on to its end repeat (its line may fade out).
-    for (let i = 0; i < measures.length; i++) {
-      if (measures[i].ending !== 1) continue;
+    for (let i = 0; i < bars.length; i++) {
+      const b = bars[i];
+      if (!b.volta || (i && bars[i - 1].volta) || (b.numbers && b.numbers[0] !== 1)) continue;
+      const own = o => !o.volta || o.volta === b.volta;
       let j = i;
-      while (j < measures.length && !measures[j].endRepeat && !measures[j].startRepeat && (!measures[j].ending || measures[j].ending === 1)) j++;
-      if (j < measures.length && measures[j].endRepeat && (!measures[j].ending || measures[j].ending === 1)) for (let k = i; k <= j; k++) measures[k].ending = 1;
+      while (j < bars.length && !bars[j].endRepeat && !bars[j].startRepeat && own(bars[j])) j++;
+      if (j < bars.length && bars[j].endRepeat && own(bars[j])) for (let k = i + 1; k <= j; k++) { bars[k].volta = b.volta; bars[k].numbers = b.numbers; }
     }
-    // A first ending with no end repeat found (its dots are small and fade
-    // in a photo) still ends with one: when it reads "1." or a second
-    // ending follows it.
-    if (!measures.some(g => g.endRepeat)) {
-      for (let i = 0; i < measures.length; i++) {
-        const g = measures[i];
-        if (g.ending !== 1 || (measures[i + 1] && measures[i + 1].ending === 1)) continue;
-        const next = measures[i + 1];
-        if (g.volta.number === 1 || (next && next.ending === 2)) g.endRepeat = true;
-      }
-    }
-    // Endings mean nothing without a repeat (and a misread one must not
-    // skip bars).
-    if (!measures.some(g => g.endRepeat)) for (const g of measures) delete g.ending;
-    // Play order: back to the last start repeat (or the beginning) at an
-    // end repeat, once; on the way through again, take the next ending.
-    const order = [];
-    const done = new Set();
-    let i = 0, repStart = 0, pass = 1, back = -1;
-    while (i < measures.length && order.length < 4 * measures.length + 8) {
-      const g = measures[i];
-      if (g.startRepeat && i !== back) { repStart = i; pass = 1; }
-      back = -1;
-      if (g.ending && g.ending !== pass) { i++; continue; }
-      order.push(i);
-      if (g.endRepeat && !done.has(i)) { done.add(i); pass++; i = repStart; back = repStart; continue; }
-      i++;
-    }
-    for (const e of result.events) { e.starts = []; }
-    let t = 0;
-    for (const gi of order) {
-      const g = measures[gi];
-      for (const e of g.events) e.starts.push(t + e.off);
-      t += g.len;
-    }
-    for (const e of result.events) { e.start = e.starts.length ? e.starts[0] : 0; delete e.off; delete e.at; }
-    result.totalBeats = t;
+    measures.forEach((g, i) => { for (const e of g.events) e.bar = i; });
+    for (const e of result.events) delete e.at;
+    result.bars = bars;
+    Order.arrange(result);
     result.barLength = L;
     result.pickup = measures.length > 1 && measures[0].len < L - 1e-6;
     result.measures = measures.length;
-    result.playOrder = order.map(gi => gi + 1);
-    result.repeats = measures.some(g => g.startRepeat || g.endRepeat || g.ending);
     for (const e of result.events) {
       const st = result.staves[e.staff];
       e.hand = st ? st.hand : null;
@@ -2707,7 +2710,7 @@
         } else if (measureAccidentals.has(d)) alter = measureAccidentals.get(d);
         else alter = keyAlter[letter];
         const midi = diatonicToMidi(d, alter);
-        pitches.push({ midi, name: noteName(midi), x: n.x, y: n.y, k: n.k, accidental: n.accidental || null });
+        pitches.push({ midi, name: noteName(midi), x: n.x, y: n.y, k: n.k, accidental: n.accidental || null, head: n });
       }
       const lead = chord.find(n => n.stem && !n.borrowed) || chord.find(n => n.stem) || chord[0];
       let beats = lead.beats;
@@ -2854,6 +2857,8 @@
       e.staff = best;
       e.extMeasure = e0.measure;
       e.extStart = e0.start;
+      e.extOff = e0.off;
+      delete e.off;
       delete e.starts; delete e.start;
       H.push(e);
     }
@@ -2866,7 +2871,7 @@
       if (!staves[e0.staff]) continue;
       const e = Object.assign({}, e0, { pitches: (e0.pitches || []).map(q => Object.assign({}, q)) });
       e.measure = measureAt(e.staff, e.x);
-      delete e.starts; delete e.start;
+      delete e.starts; delete e.start; delete e.off; delete e.bar;
       if (!bySt.has(e.staff)) bySt.set(e.staff, []);
       bySt.get(e.staff).push(e);
       LO.push(e);
@@ -2919,13 +2924,14 @@
     for (const e of H) group(e.staff + ':' + e.measure).h.push(e);
     for (const e of LO) group(e.staff + ':' + e.measure).lo.push(e);
     const timed = l => l.length && l.every(e => e.at != null);
-    const sum = l => (timed(l) ? Math.max(...l.map(e => e.at + e.beats)) : l.reduce((a, e) => a + (e.wholeRest ? L : e.beats), 0));
+    const sum = l => (timed(l) ? Math.max(...l.map(e => e.at + inBar(e))) : l.reduce((a, e) => a + (e.wholeRest ? L : inBar(e)), 0));
     for (const g of groups.values()) {
       const ms = new Set(g.h.map(e => e.extMeasure));
       if (g.h.length < 2 || ms.size !== 1) continue;
       const m = g.h[0].extMeasure;
       const whole = H.filter(e => e.extMeasure === m && e.staff === g.h[0].staff).length === g.h.length;
-      if (whole && extBarStart.has(m) && g.h.every(e => e.extStart != null)) for (const e of g.h) e.at = Math.round((e.extStart - extBarStart.get(m)) * 48) / 48;
+      if (whole && g.h.every(e => e.extOff != null)) for (const e of g.h) e.at = Math.round(e.extOff * 48) / 48;
+      else if (whole && extBarStart.has(m) && g.h.every(e => e.extStart != null)) for (const e of g.h) e.at = Math.round((e.extStart - extBarStart.get(m)) * 48) / 48;
     }
     const events = [];
     let filled = 0;
@@ -2958,7 +2964,7 @@
       filledBars: filled
     };
     computeTimeline(result);
-    for (const e of events) { delete e.extMeasure; delete e.extStart; }
+    for (const e of events) { delete e.extMeasure; delete e.extStart; delete e.extOff; }
     result.events.sort((a, b) => (a.staff - b.staff) || (a.start - b.start) || (a.x - b.x));
     return result;
   }
@@ -3011,6 +3017,51 @@
     return shifted;
   }
 
+  // Makes every hand of an overlong bar last T beats: closes the gaps
+  // between its notes and, where that is not enough, corrects one value,
+  // the one that keeps notes printed above each other together. Changes
+  // nothing and returns false when a hand can't be made to fit.
+  function fitBar(hands, T) {
+    const near = (a, b) => Math.abs(a - b) < 1e-6;
+    const plans = [];
+    for (const l of hands) {
+      l.sort((a, b) => a.off - b.off);
+      // One voice only: no note begins before the one before it ends.
+      for (let i = 1; i < l.length; i++) if (l[i].off < l[i - 1].off + inBar(l[i - 1]) - 1e-6) return false;
+      const values = l.map(inBar), options = [];
+      const add = v => { if (near(v.reduce((a, b) => a + b, 0), T)) options.push(v); };
+      add(values);
+      if (!options.length) l.forEach((e, i) => { for (const f of [0.5, 2 / 3, 0.75, 1 / 3]) add(values.map((v, k) => (k === i ? v * f : v))); });
+      if (!options.length) return false;
+      plans.push({ l, options });
+    }
+    const onsets = v => { let t = 0; return v.map(b => { const at = t; t += b; return at; }); };
+    // How well two hands agree: where one stands on the page says when it
+    // sounds in the other.
+    const apart = (la, ta, lb, tb) => {
+      let sum = 0;
+      la.forEach((e, i) => {
+        if (e.x == null) return;
+        const k = lb.findIndex(o => o.x != null && o.x >= e.x);
+        const at = k < 0 ? T : k === 0 || near(lb[k].x, e.x) ? tb[k] : tb[k - 1] + (tb[k] - tb[k - 1]) * (e.x - lb[k - 1].x) / Math.max(1, lb[k].x - lb[k - 1].x);
+        sum += Math.abs(ta[i] - at);
+      });
+      return sum;
+    };
+    plans.sort((a, b) => a.options.length - b.options.length);
+    const ref = plans[0];
+    const refOn = onsets(ref.options[0]);
+    for (const p of plans) {
+      const best = p === ref ? p.options[0] : p.options.reduce((a, v) => (apart(p.l, onsets(v), ref.l, refOn) < apart(p.l, onsets(a), ref.l, refOn) ? v : a), p.options[0]);
+      const at = onsets(best);
+      p.l.forEach((e, i) => {
+        if (e.written != null) { e.beats += best[i] - e.written; e.written = best[i]; } else e.beats = best[i];
+        e.off = at[i];
+      });
+    }
+    return true;
+  }
+
   // The other reader's own bars, with a misread note value put right where
   // one hand's bar does not add up: one note whose value, halved, doubled,
   // dotted or undotted, makes the bar add up (preferring the value of the
@@ -3026,18 +3077,20 @@
     for (const m of ids) {
       const list = byM.get(m);
       const s0 = Math.min(...list.map(e => e.start));
-      for (const e of list) e.off = e.start - s0;
+      for (const e of list) if (e.off == null) e.off = e.start - s0;
     }
+    const count = Math.max(ext.bars ? ext.bars.length : 0, ids.length ? ids[ids.length - 1] + 1 : 0);
+    const bars = [];
+    for (let m = 0; m < count; m++) bars.push(Object.assign({ len: 0 }, ext.bars && ext.bars[m]));
     const sig = timeToBeats(((ext.staves || []).find(s => s.time) || {}).time);
+    const setBeats = (e, v) => { if (e.written != null) { e.beats += v - e.written; e.written = v; } else e.beats = v; };
     let fixed = 0;
-    const lens = new Map();
     for (const m of ids) {
       const list = byM.get(m);
       const hands = new Map();
       for (const e of list) { const k = e.staff; if (!hands.has(k)) hands.set(k, []); hands.get(k).push(e); }
-      const end = l => Math.max(...l.map(e => e.off + e.beats));
+      const end = l => Math.max(...l.map(e => e.off + inBar(e)));
       const ends = [...hands.values()].map(end);
-      let len = Math.max(...ends);
       if (sig && !ends.every(v => near(v, ends[0]))) {
         const T = ends.some(v => near(v, sig)) ? sig : null;
         if (T != null) for (const l of hands.values()) {
@@ -3045,46 +3098,225 @@
           l.sort((a, b) => a.off - b.off);
           // Only a plain one-voice line: each event starts where the last ends.
           let t = l[0].off, plain = true;
-          for (const e of l) { if (!near(e.off, t)) { plain = false; break; } t += e.beats; }
+          for (const e of l) { if (!near(e.off, t)) { plain = false; break; } t += inBar(e); }
           if (!plain) continue;
           const sum = t - l[0].off;
           let best = null;
           l.forEach((e, i) => {
             for (const f of [0.5, 2, 1.5, 2 / 3, 0.75, 4 / 3]) {
-              const nb = e.beats * f;
-              if (!near(l[0].off + sum - e.beats + nb, T)) continue;
-              const nbs = [l[i - 1], l[i + 1]].filter(Boolean).map(q => q.beats);
+              const nb = inBar(e) * f;
+              if (!near(l[0].off + sum - inBar(e) + nb, T)) continue;
+              const nbs = [l[i - 1], l[i + 1]].filter(Boolean).map(inBar);
               const score = (nbs.some(v => near(v, nb)) ? 0 : 2) + (e.type === 'rest' ? 1 : 0) + (f === 0.5 || f === 2 ? 0 : 0.5);
               if (!best || score < best.score) best = { e, nb, score };
             }
           });
           if (!best || best.score >= 2) continue;
-          best.e.beats = best.nb;
+          setBeats(best.e, best.nb);
           let u = l[0].off;
-          for (const e of l) { e.off = u; u += e.beats; }
+          for (const e of l) { e.off = u; u += inBar(e); }
           fixed++;
         }
-        len = Math.max(...[...hands.values()].map(end));
       }
-      lens.set(m, len);
+      // No bar lasts longer than its time signature says: a value was read
+      // too long in both hands, or a gap was left between two notes.
+      const T = (ext.bars && timeToBeats(bars[m].time)) || sig;
+      if (T && Math.min(...[...hands.values()].map(end)) > T + 1e-6 && fitBar([...hands.values()], T)) fixed++;
+      bars[m].len = Math.max(...[...hands.values()].map(end));
+      for (const e of list) e.bar = m;
     }
-    // Start times again, in the playing order.
-    const order = (ext.playOrder && ext.playOrder.length ? ext.playOrder.map(n => n - 1) : ids);
-    for (const e of res.events) e.starts = [];
-    let t = 0;
-    for (const m of order) {
-      for (const e of byM.get(m) || []) e.starts.push(t + e.off);
-      t += lens.get(m) || 0;
+    // A bar too short for its time signature lacks a rest or a note; the
+    // beat goes on all the same. Not where a part begins or ends: there a
+    // short bar is a pickup or the bar that makes up for one.
+    bars.forEach((b, m) => {
+      const T = (ext.bars && timeToBeats(b.time)) || sig;
+      if (!ext.bars || !T || !b.len || b.len > T - 1e-6 || !m || m === bars.length - 1) return;
+      const short = o => o.len < T - 1e-6, edge = o => o.startRepeat || o.endRepeat || o.volta;
+      if (edge(b) || short(bars[m - 1]) || short(bars[m + 1]) || edge(bars[m - 1]) || edge(bars[m + 1])) return;
+      b.len = T;
+      fixed++;
+    });
+    res.bars = bars;
+    if (ext.bars) Order.arrange(res);
+    else {
+      // An order given without the signs behind it is taken as it is.
+      const order = (ext.playOrder && ext.playOrder.length ? ext.playOrder.map(n => n - 1) : ids);
+      for (const e of res.events) e.starts = [];
+      let t = 0;
+      res.visits = order.map(m => { const v = { bar: m, start: t, pass: 1, afterJump: false }; for (const e of byM.get(m) || []) e.starts.push(t + e.off); t += bars[m] ? bars[m].len : 0; return v; });
+      for (const e of res.events) e.start = e.starts.length ? e.starts[0] : 0;
+      res.totalBeats = t;
     }
-    for (const e of res.events) { e.start = e.starts.length ? e.starts[0] : 0; delete e.off; }
-    res.totalBeats = t;
     res.barLength = sig || typicalBarLength(res.events);
-    res.pickup = ids.length > 1 && lens.get(ids[0]) < res.barLength - 1e-6;
+    res.pickup = ids.length > 1 && bars[ids[0]].len < res.barLength - 1e-6;
     res.fixedValues = fixed;
     return res;
   }
 
-  const api = { recognize, rgbaToGray, noteName, mergeExternal, repairExternal, externalShifted, timeToBeats, pickTempo };
+  // The other reader's result in its own timing, drawn over the staves found
+  // here. Everything is put in image coordinates; each note goes to the
+  // nearest staff of its hand.
+  function placeExternal(local, srv) {
+    const res = Object.assign({}, srv);
+    res.tempo = pickTempo(local.tempo, srv.tempo);
+    res.toImage = (x, y) => ({ x, y });
+    res.scale = 1;
+    res.space = local.space / (local.scale || 1);
+    if (local.staves.length && local.toImage) {
+      // A staff this browser did not pair into a piano system takes its
+      // hand from the AI reader's staff with the same clef, so a left-hand
+      // chord above its staff is not put on the right hand's staff.
+      const handOfClef = {};
+      for (const t of srv.staves || []) if (t.hand && t.clef) handOfClef[t.clef] = handOfClef[t.clef] && handOfClef[t.clef] !== t.hand ? 'both' : t.hand;
+      res.staves = local.staves.map(s => {
+        const a = local.toImage(s.left, s.lines[0][0]), b = local.toImage(s.right, s.lines[0][1]);
+        const guess = handOfClef[s.clef];
+        const hand = s.hand || (guess === 'right' || guess === 'left' ? guess : null);
+        // Clef, key and time as the AI reader read them.
+        const es = (srv.staves || []).find(t => hand && t.hand === hand) || ((srv.staves || []).length === 1 ? srv.staves[0] : null);
+        return Object.assign({}, s, es ? { clef: es.clef || s.clef, key: es.key || s.key, time: es.time || s.time } : {}, {
+          hand,
+          left: a.x, right: b.x,
+          headerEnd: s.headerEnd ? local.toImage(s.headerEnd, s.lines[2][0]).x : undefined,
+          bars: (s.bars || []).map(x => local.toImage(x, s.lines[2][0]).x),
+          lines: s.lines.map(([yl, yr]) => [local.toImage(s.left, yl).y, local.toImage(s.right, yr).y])
+        });
+      });
+      // Neighbouring unpaired staves that now read right hand over left
+      // hand are one piano system.
+      res.systems = [];
+      for (const sy of local.systems || []) {
+        const prev = res.systems[res.systems.length - 1];
+        const lone = sy.staves.length === 1 && prev && prev.staves.length === 1 && !local.staves[prev.staves[0]].hand && !local.staves[sy.staves[0]].hand;
+        if (lone && res.staves[prev.staves[0]].hand === 'right' && res.staves[sy.staves[0]].hand === 'left') res.systems[res.systems.length - 1] = Object.assign({}, prev, { staves: [prev.staves[0], sy.staves[0]] });
+        else res.systems.push(sy);
+      }
+      const mid = (s, x) => { const t = (x - s.left) / Math.max(1, s.right - s.left); return (s.lines[2][0] * (1 - t) + s.lines[2][1] * t); };
+      for (const ev of res.events) {
+        if (ev.y == null) { ev.staff = res.staves.findIndex(s => s.hand === ev.hand); if (ev.staff < 0) ev.staff = 0; continue; }
+        let best = -1, bestD = Infinity;
+        res.staves.forEach((s, i) => {
+          if (ev.hand && s.hand && s.hand !== ev.hand) return;
+          const d = Math.abs(mid(s, ev.x) - ev.y);
+          if (d < bestD) { bestD = d; best = i; }
+        });
+        if (best >= 0) ev.staff = best;
+      }
+      // Notes listed staff by staff in reading order.
+      res.events = res.events.slice().sort((a, b) => (a.staff - b.staff) || (a.start - b.start));
+    }
+    return res;
+  }
+
+  // Moves every position in the other reader's answer from the picture it was
+  // sent (f times the size of the page here) to the page here.
+  function scalePositions(srv, f) {
+    const scaled = (o, keys) => {
+      const c = Object.assign({}, o);
+      for (const k of keys) if (c[k] != null) c[k] /= f;
+      return c;
+    };
+    return Object.assign({}, srv, {
+      events: srv.events.map(e => Object.assign(scaled(e, ['x', 'y']), e.pitches ? { pitches: e.pitches.map(p => scaled(p, ['x', 'y'])) } : {})),
+      words: (srv.words || []).map(w => scaled(w, ['x0', 'x1', 'y0', 'y1'])),
+      dynamics: (srv.dynamics || []).map(d => scaled(d, ['x', 'y']))
+    });
+  }
+
+  // The reading of both together: its notes, with what this page's reading
+  // knows better. f: the size of the picture it read against this page.
+  function combine(local, answer, f = 1) {
+    const srv = scalePositions(answer, f);
+    // Usually its own bars, repeats and endings are right and are kept
+    // (with misread note values put right). When its hands drift into
+    // different bars of the page, its notes go on this page's barlines.
+    const shifted = externalShifted(local, srv);
+    const merged = shifted >= 2 ? mergeExternal(local, srv) : null;
+    const own = merged ? null : repairExternal(srv);
+    const res = merged || placeExternal(local, own);
+    res.fixedBars = merged ? merged.filledBars : own.fixedValues;
+    addMarks(res, local, srv);
+    return res;
+  }
+
+  // "8va" and its dashed line: the notes under it sound an octave higher
+  // ("8vb" under the notes: an octave lower).
+  function shiftOctaves(res, words) {
+    const D = res.space || 20;
+    for (const w of words) {
+      const sys = Order.systemAt(res, w.x0, (w.y0 + w.y1) / 2);
+      if (!sys) continue;
+      const systems = res.systems && res.systems.length ? res.systems : res.staves.map((_, i) => ({ staves: [i] }));
+      const y = (w.y0 + w.y1) / 2;
+      // The nearest staff under an 8va, over an 8vb (a bare "8" is either).
+      let best = null, bestD = Infinity, shift = w.shift;
+      for (const idx of systems[sys.system].staves) {
+        const at = Order.staffAt(res.staves[idx], w.x0);
+        for (const way of w.shift ? [w.shift] : [1, -1]) {
+          const d = way > 0 ? at.top - y : y - at.bottom;
+          if (d > -D && d < bestD) { bestD = d; best = idx; shift = way; }
+        }
+      }
+      if (best == null || bestD > 12 * D) continue;
+      for (const e of res.events) {
+        if (e.staff !== best || e.type !== 'note' || e.x == null || e.x < w.x0 - 1.2 * D || e.x > w.x1 + 0.8 * D) continue;
+        for (const p of e.pitches) { p.midi += 12 * shift; p.name = noteName(p.midi); }
+        e.midi = e.pitches[0].midi;
+        e.name = e.pitches.map(p => p.name).join('+');
+        if (e.grace) e.grace = e.grace.map(m => m + 12 * shift);
+      }
+    }
+  }
+
+  // Puts the marks of both readings on the combined result: hairpins and
+  // letters found on the page here, letters, words and signs found by the
+  // other reader. res.marks is in the coordinates of res.staves.
+  function addMarks(res, local, srv) {
+    const same = res.fromImage && res.fromImage === local.fromImage;
+    const fromHere = p => (same ? p : local.toImage(p.x, p.y));
+    const fromImage = p => (same ? local.fromImage(p.x, p.y) : p);
+    const box = (m, to) => {
+      const a = to({ x: m.x0, y: m.y0 }), b = to({ x: m.x1, y: m.y1 });
+      return Object.assign({}, m, { x0: a.x, y0: a.y, x1: b.x, y1: b.y });
+    };
+    const marks = local.toImage ? (local.marks || []).map(m => {
+      const out = box(m, fromHere);
+      if (m.x != null) Object.assign(out, fromHere({ x: m.x, y: m.y }));
+      if (m.open && !same) out.open = m.open / (local.scale || 1);
+      return out;
+    }) : [];
+    const words = (srv.words || []).map(w => box(w, fromImage));
+    const signs = marks.filter(m => m.kind === 'sign');
+    // "1st time f, 2nd time p" is one mark; its letters are none by themselves.
+    const D = res.space || 20;
+    const inWord = m => words.some(w => w.type === 'pass' && m.x0 > w.x0 - D && m.x1 < w.x1 + D && m.y0 > w.y0 - D && m.y1 < w.y1 + D);
+    const letters = marks.filter(m => m.kind !== 'sign' && !(m.kind === 'dynamic' && inWord(m)));
+    shiftOctaves(res, words.filter(w => w.type === 'octave'));
+    const rest = Order.applyWords(res, words).filter(w => w.type !== 'octave');
+    Order.applyWords(res, signs);
+    Order.arrange(res);
+    // The other reader takes a segno for a turn at the note under it.
+    for (const m of signs) for (const e of res.events) {
+      if (!e.art || e.staff !== m.staff || e.x == null || e.x < m.x0 - 1.5 * D || e.x > m.x1 + 1.5 * D) continue;
+      e.art = e.art.filter(a => !['turn', 'mordent', 'trill'].includes(a));
+    }
+    // The words about the order are only shown.
+    const shown = words.concat(res.bars.some(b => b.jump) ? signs : []).filter(w => ['jump', 'fine', 'toCoda', 'coda', 'segno', 'times', 'octave'].includes(w.type));
+    res.marks = letters.concat(rest, shown.map(w => Object.assign({}, w, { kind: 'order' })));
+    if (same) {
+      // On this page's own bars the other reader's letters go by place.
+      for (const d of srv.dynamics || []) {
+        if (d.x == null) continue;
+        const p = local.fromImage(d.x, d.y), sys = Order.systemAt(res, p.x, p.y);
+        const twin = letters.some(m => m.kind === 'dynamic' && Math.abs(m.x - p.x) < 5 * D && (Order.systemAt(res, m.x, m.y) || {}).system === (sys || {}).system);
+        if (!twin) res.marks.push({ kind: 'dynamic', text: d.text, x: p.x, y: p.y, x0: p.x, x1: p.x, y0: p.y, y1: p.y, both: true, unplaced: true });
+      }
+      delete res.dynamics;
+    } else res.dynamics = (srv.dynamics || []).map(d => Object.assign({}, d, { bar: d.measure }));
+    res.warnings = (res.warnings || []).concat(res.orderProblems || []);
+  }
+
+  const api = { recognize, rgbaToGray, noteName, combine, mergeExternal, repairExternal, externalShifted, timeToBeats, pickTempo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.OMR = api;
 })(typeof window !== 'undefined' ? window : this);

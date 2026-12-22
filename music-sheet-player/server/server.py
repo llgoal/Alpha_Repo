@@ -34,6 +34,7 @@ from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import musicxml_events  # noqa: E402
+import score_text  # noqa: E402
 import tempo_text  # noqa: E402
 
 APP_DIR = Path(__file__).resolve().parent.parent
@@ -105,36 +106,56 @@ HOMR_RUN = None
 OCR = None  # RapidOCR (installed with homr), loaded on first use
 
 
-def read_tempo(img):
-    """The tempo printed above the first staff ("Allegro", "Moderately",
-    "♩ = 96"), read with the OCR that comes with homr; None if there is none
-    or the OCR is missing."""
+def get_ocr():
+    """RapidOCR set up for whole pages: no upscaling, no shrinking of a page
+    the app sends (2200 px) and no rotated-text pass."""
     global OCR
+    if OCR is None:
+        from rapidocr import RapidOCR
+        try:
+            OCR = RapidOCR(params={'Global.use_cls': False, 'Det.limit_type': 'max', 'Det.limit_side_len': 2240})
+        except Exception:  # noqa: BLE001  (an older rapidocr)
+            OCR = RapidOCR()
+    return OCR
+
+
+def read_strip_tempo(gray, bottom):
+    """The tempo read from the strip above the first staff alone, in pieces
+    with the contrast stretched: finds pale print the whole page's reading
+    misses."""
+    texts = []
+    for x0, tile in tempo_text.tiles(gray[:bottom]):
+        out = get_ocr()(tile)
+        if out and out.txts is not None:
+            texts += [(t, float(b[0][1]), float(b[0][0]) + x0) for b, t in zip(out.boxes, out.txts)]
+    return tempo_text.find_tempo(texts)
+
+
+def read_words(img):
+    """(tempo, words): the tempo printed above the first staff ("Allegro",
+    "Moderately", "\u2669 = 96"), or None, and the words that shape the
+    playing ("rit.", "D.C. al Fine", "1.2.", see score_text.py), read with
+    the OCR that comes with homr. (None, []) when it is missing."""
     try:
         import cv2
-        if OCR is None:
-            from rapidocr import RapidOCR
-            try:
-                # No upscaling (the strip is read in pieces at full size) and
-                # no rotated-text pass: about 0.4 s a page instead of 5 s.
-                OCR = RapidOCR(params={'Global.use_cls': False, 'Det.limit_type': 'max', 'Det.limit_side_len': 1280})
-            except Exception:  # noqa: BLE001  (an older rapidocr)
-                OCR = RapidOCR()
         gray = cv2.imread(str(img), cv2.IMREAD_GRAYSCALE)
         if gray is None:
-            return None
-        bottom = tempo_text.text_area_bottom(gray)
-        if not bottom or bottom < 20:
-            return None
+            return None, []
+        out = get_ocr()(gray)
         texts = []
-        for x0, tile in tempo_text.tiles(gray[:bottom]):
-            out = OCR(tile)
-            if out and out.txts is not None:
-                texts += [(t, float(b[0][1]), float(b[0][0]) + x0) for b, t in zip(out.boxes, out.txts)]
-        return tempo_text.find_tempo(texts)
-    except Exception as e:  # noqa: BLE001  (the notes matter more than the tempo)
-        print('tempo OCR failed: %s' % e, flush=True)
-        return None
+        if out and out.txts is not None:
+            for box, text in zip(out.boxes, out.txts):
+                xs, ys = [float(p[0]) for p in box], [float(p[1]) for p in box]
+                texts.append((text, min(xs), min(ys), max(xs), max(ys)))
+        words = score_text.find_words(texts) + score_text.find_octaves(texts, gray)
+        tempo, bottom = None, tempo_text.text_area_bottom(gray)
+        if bottom and bottom >= 20:
+            tempo = tempo_text.find_tempo([(t, y0, x0) for t, x0, y0, _, _ in texts if y0 < bottom])
+            tempo = tempo or read_strip_tempo(gray, bottom)
+        return tempo, words
+    except Exception as e:  # noqa: BLE001  (the notes matter more than the words)
+        print('text OCR failed: %s' % e, flush=True)
+        return None, []
 
 
 def recognize(data, suffix):
@@ -150,12 +171,13 @@ def recognize(data, suffix):
                 xml = HOMR_RUN(img)
             except Exception as e:  # noqa: BLE001
                 raise RuntimeError('homr could not read the page: %s' % e)
-            tempo = read_tempo(img) if xml.exists() else None
+            tempo, words = read_words(img) if xml.exists() else (None, [])
         if not xml.exists():
             raise RuntimeError('homr found no music on the page')
         result = musicxml_events.to_result(xml.read_text(encoding='utf-8'))
         if tempo:
             result['tempo'] = tempo
+        result['words'] = words
         result['seconds'] = round(time.time() - t0, 1)
         return result
 
