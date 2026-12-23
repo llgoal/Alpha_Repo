@@ -298,12 +298,6 @@
   </div>
 </div>
 
-<script src="piano-samples.js"></script>
-<script src="player.js?v=99b2b2a8"></script>
-<script src="marks.js?v=741a37fb"></script>
-<script src="order.js?v=0f682448"></script>
-<script src="expression.js?v=a25f52e4"></script>
-<script src="omr.js?v=f78740e9"></script>
 <script>
 (function () {
   'use strict';
@@ -393,6 +387,48 @@
       document.head.appendChild(s);
     });
   }
+
+  // The page's own scripts, each with the variable it sets. A weak
+  // connection or a busy server can lose one of them, and the page would
+  // then stay broken until it is opened again. So each is asked for up to
+  // four times, and once more round whenever it is needed and still missing.
+  // v: the start of the file's SHA-1 (tests/page.test.cjs checks it).
+  const RETRY_AFTER = [500, 1500, 4000]; // ms
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const coming = new Map(); // variable -> its download in progress
+  function ownScript(name, src, limit = 20000) {
+    if (window[name]) return Promise.resolve();
+    if (!coming.has(name)) coming.set(name, (async () => {
+      let damaged = 0;
+      for (let i = 0; ; i++) {
+        try {
+          // limit: a download that hangs is given up after so many ms.
+          await Promise.race([loadScript(src + (damaged ? '&copy=' + damaged : '')), wait(limit)]);
+          // A copy that was cut short "loads" but sets nothing. Ask past
+          // the browser's cache then, which may hold that copy.
+          if (!window[name]) damaged++;
+        } catch (e) { /* lost on the way: ask again */ }
+        if (window[name]) return;
+        if (i >= RETRY_AFTER.length) throw new Error('Could not load ' + src.replace(/\?.*/, ''));
+        await wait(RETRY_AFTER[i]);
+      }
+    })().finally(() => coming.delete(name)));
+    return coming.get(name);
+  }
+  // Everything but the piano sound. The last two use the first ones.
+  async function loadReader() {
+    await Promise.all([
+      ownScript('ScoreMarks', 'marks.js?v=741a37fb'),
+      ownScript('ScoreOrder', 'order.js?v=0f682448'),
+      ownScript('PianoPlayer', 'player.js?v=94c2d118')
+    ]);
+    await Promise.all([
+      ownScript('OMR', 'omr.js?v=f78740e9'),
+      ownScript('ScoreExpression', 'expression.js?v=a25f52e4')
+    ]);
+  }
+  const loadSound = () => ownScript('PIANO_SAMPLES', 'piano-samples.js?v=ef9e1f81', 60000)
+    .catch(() => { throw new Error('the download failed. Check the connection and tap Play again.'); });
 
   async function pdfToCanvas(file) {
     if (!window.pdfjsLib) {
@@ -488,6 +524,13 @@
     if (server.problem === 'unreachable') await detectServer(2500);
     if (run !== runId) return;
     const pending = server.ok ? await sendToServer(img) : null;
+    if (run !== runId) return;
+    try { await loadReader(); } catch (e) {
+      if (run !== runId) return;
+      setBusy(null);
+      setStatus('Part of this page could not be loaded. Check the connection, then open the score again.', true);
+      return;
+    }
     if (run !== runId) return;
     // Let the sign paint before the (synchronous) recognizer runs.
     setTimeout(() => {
@@ -979,9 +1022,12 @@
     const slow = setTimeout(() => { if (playing === request) setPlayMsg('Loading the piano sound…'); }, 400);
     try {
       await ready;
+      await loadSound();
       await PianoPlayer.load(midis);
     } catch (e) {
       if (playing !== request) return;
+      playing = null; // so that the next tap plays
+      pausedAt = fromBeat || null;
       setPlaying(false);
       setPlayMsg('Could not load the piano sound: ' + (e.message || e));
       return;
@@ -1013,16 +1059,26 @@
     playing.raf = requestAnimationFrame(tick);
   }
 
+  let auditionRun = 0; // stop() raises it: a note still loading is dropped
   async function audition(i) {
     const ev = result && result.events[i];
     if (!ev) return;
     stop();
     if (ev.type !== 'note') return;
+    const run = auditionRun;
+    const wantedStill = () => run === auditionRun && !playing;
+    const slow = setTimeout(() => { if (wantedStill()) setPlayMsg('Loading the piano sound…'); }, 400);
     try {
       const ready = PianoPlayer.unlock();
       await ready;
+      await loadSound();
       await PianoPlayer.load(ev.pitches.map(p => p.midi));
-    } catch (e) { setPlayMsg('Could not load the piano sound: ' + (e.message || e)); return; }
+    } catch (e) {
+      if (wantedStill()) setPlayMsg('Could not load the piano sound: ' + (e.message || e));
+      return;
+    } finally { clearTimeout(slow); }
+    if (!wantedStill()) return; // another note or Play was tapped while loading
+    setPlayMsg('');
     const ctx = PianoPlayer.context;
     // The note as it sounds in the piece, with its signs.
     const perf = ScoreExpression.perform(result, { spb: secondsPerBeat(), expression: $('exprChk').checked });
@@ -1063,6 +1119,7 @@
   function resetPause() { pausedAt = null; setPlaying(!!playing); }
 
   function stop() {
+    auditionRun++;
     setPlayMsg('');
     if (playing && playing.raf) cancelAnimationFrame(playing.raf);
     playing = null;
@@ -1110,6 +1167,9 @@
     catch (e) { setStatus('Could not load the example.', true); }
   }
   detectServer();
+  // The big sound file last, so that it does not hold up the others. When
+  // one fails, reading a score or Play asks for it again.
+  loadReader().catch(() => {}).then(loadSound).catch(() => {});
   $('demoBtn').addEventListener('click', () => openDemo('demo.png'));
   $('pianoDemoBtn').addEventListener('click', () => openDemo('demo-piano.png'));
   setPlaying(false);

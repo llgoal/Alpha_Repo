@@ -1,12 +1,13 @@
 # python3 -m unittest discover music-sheet-player/server/tests
-# The key check of server.py: the header, and the cookie the browser keeps.
+# server.py: the key check (the header, and the cookie the browser keeps),
+# and how the app's own files are served.
+import hashlib
 import http.client
 import json
 import sys
 import tempfile
 import threading
 import unittest
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -22,7 +23,7 @@ class ServerKey(unittest.TestCase):
         server.Handler.key = KEY
         server.Handler.pin = PIN
         server.Handler.log_message = lambda *a: None
-        cls.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        cls.httpd = server.Server(('127.0.0.1', 0), server.Handler)
         cls.port = cls.httpd.server_address[1]
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
 
@@ -64,6 +65,17 @@ class ServerKey(unittest.TestCase):
         self.assertEqual(self.get('/api/health', {'Cookie': 'scorelens_key=nope'}).status, 401)
         self.assertEqual(self.get('/api/health', {'Cookie': '"; garbage ;;='}).status, 401)
 
+    def test_only_the_current_version_of_a_script_is_kept_for_good(self):
+        sha = hashlib.sha1((server.APP_DIR / 'player.js').read_bytes()).hexdigest()[:8]
+        r = self.get('/player.js?v=' + sha)
+        self.assertEqual(r.status, 200)
+        self.assertIn('immutable', r.getheader('Cache-Control'))
+        for path in ('/', '/player.js', '/player.js?v=00000000', '/player.js?v=%s&copy=1' % sha, '/none.js?v=' + sha):
+            self.assertEqual(self.get(path).getheader('Cache-Control'), 'no-cache', path)
+
+    def test_many_connections_may_wait(self):
+        # Python's default of 5 lost files of the page while homr was busy.
+        self.assertGreaterEqual(server.Server.request_queue_size, 64)
 
     def login(self, pin, source='203.0.113.7'):
         # Through Tailscale the request comes from this Mac with the real

@@ -16,6 +16,7 @@ browser keeps it even when it clears the page's own storage (Safari does
 that for sites not opened for 7 days).
 """
 import argparse
+import hashlib
 import ipaddress
 import json
 import os
@@ -191,6 +192,27 @@ def blocked_path(raw):
     return bool(parts) and (parts[0] == 'server' or any(p.startswith('.') for p in parts))
 
 
+def is_current_version(raw):
+    """True for /name.js?v=xxxxxxxx when xxxxxxxx starts the file's SHA-1.
+    A browser may keep such an answer for good: a changed file gets another
+    address."""
+    m = re.fullmatch(r'/([\w-]+\.js)\?v=([0-9a-f]{8})', raw)
+    if not m:
+        return False
+    try:
+        data = (APP_DIR / m[1]).read_bytes()
+    except OSError:
+        return False
+    return hashlib.sha1(data).hexdigest().startswith(m[2])
+
+
+class Server(ThreadingHTTPServer):
+    # A browser asks for all of the page's files at once. Python lets only 5
+    # connections wait by default, and while homr keeps Python busy that is
+    # too few: a file can then get lost and the page opens without it.
+    request_queue_size = 128
+
+
 class Handler(SimpleHTTPRequestHandler):
     key = ''
     pin = ''
@@ -239,8 +261,11 @@ class Handler(SimpleHTTPRequestHandler):
             COOKIE, self.key, COOKIE_DAYS * 86400, '; Secure' if secure else '')
 
     def end_headers(self):
-        # Always serve the newest app files.
-        if not self.path.startswith('/api/'):
+        # Always serve the newest app files. Those asked for by version are
+        # kept by the browser, so the next visit does not need them again.
+        if self.command in ('GET', 'HEAD') and is_current_version(self.path):
+            self.send_header('Cache-Control', 'public, max-age=31536000, immutable')
+        elif not self.path.startswith('/api/'):
             self.send_header('Cache-Control', 'no-cache')
         super().end_headers()
 
@@ -352,7 +377,7 @@ def main():
     print('ScoreLens server on port %d (homr: %s)' % (args.port, HOMR), flush=True)
     print('Open once with:  http://localhost:%d/#key=%s' % (args.port, Handler.key), flush=True)
     print('Or type this PIN on the page:  %s' % Handler.pin, flush=True)
-    ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
+    Server((args.host, args.port), Handler).serve_forever()
 
 
 if __name__ == '__main__':

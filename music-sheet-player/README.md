@@ -97,6 +97,8 @@ On every piano test image the two staves were paired into the right systems.
 - `piano-samples.js` – Salamander Grand Piano samples embedded as base64, so playback works offline and inside sandboxed previews.
 - `demo.png`, `demo-piano.png` – the demo scores.
 
+The page asks for its scripts up to four times when they get lost on the way, and again when a score is opened or Play is tapped. Browsers keep each script under its `?v=` address (the start of its SHA-1), so after changing one, put its new version in `index.html`; `tests/page.test.cjs` checks this.
+
 ## AI reader on your own computer (optional)
 
 `server/` runs [homr](https://github.com/liebharc/homr), a deep-learning sheet music reader, on a computer you keep on (e.g. a Mac mini) and serves the app from there. The app shows its own in-browser reading at once, then replaces it with homr's reading (about 10–30 s a page). If the server can't read a page, the in-browser result stays.
