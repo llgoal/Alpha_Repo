@@ -71,6 +71,42 @@
     return out;
   }
 
+  // Undoes some of the blur of a small picture made larger: thin pale lines
+  // get darker, the holes of hollow heads and the gaps between signs lighter.
+  // (Unsharp mask; the blur is three box blurs, close to a Gaussian. Pixels
+  // up to "dark" stay at least as dark, so the edge of a beam does not cut
+  // the stems off.)
+  function sharpen(src, w, h, sigma, amount, dark) {
+    const r = Math.max(1, Math.round(sigma * 0.87));
+    const n = 2 * r + 1;
+    const blur = Float32Array.from(src), rows = new Float32Array(w * h);
+    for (let pass = 0; pass < 3; pass++) {
+      for (let y = 0; y < h; y++) {
+        const o = y * w;
+        let sum = 0;
+        for (let x = -r; x <= r; x++) sum += blur[o + Math.min(w - 1, Math.max(0, x))];
+        for (let x = 0; x < w; x++) {
+          rows[o + x] = sum / n;
+          sum += blur[o + Math.min(w - 1, x + r + 1)] - blur[o + Math.max(0, x - r)];
+        }
+      }
+      for (let x = 0; x < w; x++) {
+        let sum = 0;
+        for (let y = -r; y <= r; y++) sum += rows[Math.min(h - 1, Math.max(0, y)) * w + x];
+        for (let y = 0; y < h; y++) {
+          blur[y * w + x] = sum / n;
+          sum += rows[Math.min(h - 1, y + r + 1) * w + x] - rows[Math.max(0, y - r) * w + x];
+        }
+      }
+    }
+    const out = new Uint8Array(w * h);
+    for (let i = 0; i < out.length; i++) {
+      const v = Math.max(0, Math.min(255, Math.round(src[i] + amount * (src[i] - blur[i]))));
+      out[i] = src[i] <= dark ? Math.min(src[i], v) : v;
+    }
+    return out;
+  }
+
   function rotateGray(src, w, h, degrees) {
     const out = new Uint8Array(w * h).fill(255);
     const a = degrees * Math.PI / 180;
@@ -317,17 +353,45 @@
   // not add up, read again with a slightly darker threshold and keep the
   // reading whose bars add up better.
   function recognize(rgbaOrGray, width, height, options = {}) {
-    const first = recognizeOnce(rgbaOrGray, width, height, options, 0);
+    let memo = {}; // a small picture's enlarged copy, kept between readings
+    let first = recognizeOnce(rgbaOrGray, width, height, options, memo, 0);
+    // In a small screenshot the staff lines are pale grey: at the usual
+    // threshold they are gone and the staff space is measured wrong. Measure
+    // again with more and more of the grey counted as ink.
+    // (A single staff may be the one clear line of a pale page.)
+    for (const paler of first.staves.length ? [] : [0.1, 0.2, 0.3]) {
+      const enlarged = {};
+      const again = recognizeOnce(rgbaOrGray, width, height, options, enlarged, 0, paler);
+      if (again.staves.length > first.staves.length) { first = again; memo = enlarged; }
+      if (first.staves.length > 1) break;
+    }
     if (options.retry === false || !first.staves.length) return first;
+    if (barConsistency(first) >= 0.999) return first;
+    if (first.sharpened) {
+      // A small picture, made larger, depends more on the threshold: read it
+      // with a few and keep the reading with the most bars that add up.
+      let best = first;
+      for (const lean of [-0.2, 0.1]) {
+        const again = recognizeOnce(rgbaOrGray, width, height, options, memo, lean, first.paler);
+        if (barsInOrder(again) > barsInOrder(best)) best = again;
+      }
+      return best;
+    }
     const c0 = barConsistency(first);
-    if (c0 >= 0.999) return first;
-    const second = recognizeOnce(rgbaOrGray, width, height, options, 0.1);
+    const second = recognizeOnce(rgbaOrGray, width, height, options, memo, 0.1, first.paler);
     const c1 = barConsistency(second);
     dbg('consistency', c0.toFixed(3), c1.toFixed(3));
     return c1 > c0 + 0.02 ? second : first;
   }
 
-  function recognizeOnce(rgbaOrGray, width, height, options, extraLean) {
+  // Bars (of every staff) that add up less those that do not.
+  function barsInOrder(result) {
+    let bars = 0;
+    for (const st of result.staves) bars += new Set(result.events.filter(e => e.staff === st.index).map(e => e.measure)).size;
+    return bars * (2 * barConsistency(result) - 1);
+  }
+
+  function recognizeOnce(rgbaOrGray, width, height, options, memo, extraLean, paler = 0) {
     let gray = rgbaOrGray.length === width * height * 4 ? rgbaToGray(rgbaOrGray, width, height) : rgbaOrGray;
     let w = width, h = height, scale = 1;
 
@@ -338,17 +402,24 @@
       const nw = Math.round(w * f), nh = Math.round(h * f);
       gray = resizeGray(gray, w, h, nw, nh); w = nw; h = nh; scale *= f;
     }
-    let lean = extraLean;
-    let bin = binarize(gray, w, h, lean);
-    let metrics = staffMetrics(bin, w, h);
-
+    let lean = extraLean + paler, sharpened = false, bin, metrics;
+    if (!memo.gray) {
+      bin = binarize(gray, w, h, lean);
+      metrics = staffMetrics(bin, w, h);
+    }
     // Normalize so a staff space is about 20 px.
-    if (metrics.space < 14 || metrics.space > 32) {
-      const f = 20 / metrics.space;
+    if (memo.gray || metrics.space < 14 || metrics.space > 32) {
+      const f = memo.f || 20 / metrics.space;
       const nw = Math.round(w * f), nh = Math.round(h * f);
       if (nw * nh < 40e6) {
-        gray = resizeGray(gray, w, h, nw, nh); w = nw; h = nh; scale *= f;
-        if (f > 1) lean = 0.3 + extraLean;
+        sharpened = f > 1.7;
+        if (memo.gray) gray = memo.gray;
+        else {
+          gray = resizeGray(gray, w, h, nw, nh);
+          if (sharpened) { gray = sharpen(gray, nw, nh, 3, 3, 80); memo.gray = gray; memo.f = f; }
+        }
+        w = nw; h = nh; scale *= f;
+        if (f > 1) lean = (sharpened ? 0 : 0.3) + extraLean;
         bin = binarize(gray, w, h, lean);
         metrics = staffMetrics(bin, w, h);
       }
@@ -363,11 +434,25 @@
       skew = 0;
     }
 
-    const D = metrics.space;
+    let D = metrics.space;
     const T = Math.max(1, metrics.thickness);
-    const staves = findStaves(bin, w, h, D, T);
+    let staves;
+    if (sharpened) {
+      // In a small picture some staff lines stay paler than the notes: look
+      // for them with more of the grey counted as ink. The lines also lie on
+      // whole pixels, unevenly spaced: the staves found give the space better
+      // than single gaps do.
+      const pale = binarize(gray, w, h, lean + 0.3);
+      const m = staffMetrics(pale, w, h);
+      staves = findStaves(pale, w, h, m.space, Math.max(1, m.thickness));
+      if (staves.length) {
+        const spaces = staves.map(st => (st.lines[4] - st.lines[0]) / 4).sort((a, b) => a - b);
+        D = spaces[spaces.length >> 1];
+        for (const st of staves) st.space = D;
+      }
+    } else staves = findStaves(bin, w, h, D, T);
     const result = {
-      width: w, height: h, scale, skew, space: D, lineThickness: T,
+      width: w, height: h, scale, skew, space: D, lineThickness: T, paler, sharpened,
       staves: [], events: [], warnings: []
     };
     if (options.debug) result.debug = { bin, sym: bin, w, h };
@@ -377,9 +462,10 @@
     }
     const sym = bin.slice();
     for (const staff of staves) removeStaffLines(sym, bin, w, h, staff, D, T);
+    if (sharpened) mendUprights(sym, w, h, D);
     const ii = integral(sym, w, h);
     const { labels, comps } = labelComponents(sym, w, h);
-    const ctx = { gray, bin, sym, ii, labels, comps, w, h, D, T, staves };
+    const ctx = { gray, bin, sym, ii, labels, comps, w, h, D, T, staves, sharpened };
     if (options.debug) result.debug = { sym, bin, gray, w, h, staves };
 
     let previousClef = options.clef || 'treble';
@@ -666,10 +752,19 @@
       }
       pending = rest;
     }
-    // Still only far neighbours: accept when the shift is under one line.
+    // Still only far neighbours: accept when the shift is under one line. A
+    // shift of just one line that the slopes on the way do not explain is a
+    // tie under (or over) the staff taken as its fifth line.
     for (const an of pending) {
       const m = match(an);
-      if (m.best) m.best.anchors.push(an);
+      if (!m.best) continue;
+      const strips = m.best.anchors.filter(o => !o.whole);
+      let near = strips[0] || m.best.anchors[0];
+      for (const o of strips) if (Math.abs(o.x - an.x) < Math.abs(near.x - an.x)) near = o;
+      const rise = (an.x - near.x) * ((near.ys.slope || 0) + (an.ys.slope || 0)) / 2;
+      const shift = an.ys[2] - near.ys[2];
+      if (Math.abs(Math.abs(shift) - D) < 0.2 * D && rise * Math.sign(shift) < 0.5 * D) continue;
+      m.best.anchors.push(an);
     }
     const staves = [];
     for (const g of groups) {
@@ -736,6 +831,39 @@
       }
       staff.left = bestStart;
       staff.right = bestEnd;
+      // Guides fitted to a small or blurred page can lie a few pixels beside
+      // the lines, too far for the tracing below to catch them. Every space
+      // along the staff, see how far the thin strokes near the five guides
+      // are from them, and move all five by the middle value.
+      const step = Math.round(D), shifts = [];
+      for (let xm = bestStart; xm <= bestEnd; xm += step) {
+        const medians = [];
+        for (const gy of staff.guides) {
+          const offs = [];
+          for (let x = Math.max(bestStart, xm - 2 * step); x <= Math.min(bestEnd, xm + 2 * step); x += 2) {
+            const yy = Math.round(gy[x]);
+            for (let d = 0; d <= 0.3 * D; d++) {
+              const q = yy + d < h && bin[(yy + d) * w + x] ? yy + d : yy - d >= 0 && bin[(yy - d) * w + x] ? yy - d : -1;
+              if (q < 0) continue;
+              let a = q, b = q;
+              while (a > 0 && bin[(a - 1) * w + x]) a--;
+              while (b < h - 1 && bin[(b + 1) * w + x]) b++;
+              if (b - a + 1 <= T + 2) offs.push((a + b) / 2 - gy[x]);
+              break;
+            }
+          }
+          if (offs.length > step / 2) medians.push(offs.sort((a, b) => a - b)[offs.length >> 1]);
+        }
+        shifts.push(medians.length >= 4 ? medians.sort((a, b) => a - b)[medians.length >> 1] : null);
+      }
+      if (shifts.some(v => v != null && Math.abs(v) > 1.5)) {
+        for (let i = 0; i < shifts.length; i++) if (shifts[i] == null) shifts[i] = i ? shifts[i - 1] : shifts.find(v => v != null);
+        for (const gy of staff.guides) for (let x = 0; x < w; x++) {
+          const at = Math.max(0, Math.min(shifts.length - 1, (x - bestStart) / step));
+          const i = Math.floor(at), j = Math.min(shifts.length - 1, i + 1);
+          gy[x] += shifts[i] * (1 - at + i) + shifts[j] * (at - i);
+        }
+      }
       // Trace each line along its guide to follow curvature.
       staff.lineY = staff.guides.map(gy => {
         const ys = new Float32Array(w);
@@ -871,6 +999,32 @@
         }
       }
     }
+  }
+
+  // The thin upright strokes of a small picture (of a sharp, a flat, a stem)
+  // come out in pieces: closes gaps of a few pixels above or below them.
+  function mendUprights(sym, w, h, D) {
+    const maxGap = Math.round(0.15 * D), thin = 0.25 * D;
+    const width = (x, y) => {
+      let a = x, b = x;
+      while (a > 0 && sym[y * w + a - 1] && b - a <= thin) a--;
+      while (b < w - 1 && sym[y * w + b + 1] && b - a <= thin) b++;
+      return b - a + 1;
+    };
+    const fills = [];
+    for (let x = 0; x < w; x++) {
+      let last = -1, run = 0; // the last ink above, and how much there was
+      for (let y = 0; y < h; y++) {
+        if (!sym[y * w + x]) continue;
+        const gap = last < 0 ? 0 : y - last - 1;
+        // (Specks left of a staff line are nothing to join to.)
+        if (gap && gap <= maxGap && run >= 3 && y + 2 < h && sym[(y + 1) * w + x] && sym[(y + 2) * w + x] &&
+            Math.min(width(x, last), width(x, y)) <= thin) fills.push([x, last + 1, y]);
+        run = gap || last < 0 ? 1 : run + 1;
+        last = y;
+      }
+    }
+    for (const [x, a, b] of fills) for (let y = a; y < b; y++) sym[y * w + x] = 1;
   }
 
   // ---------- noteheads ----------
@@ -1255,7 +1409,9 @@
       if (a) tl = Math.min(tl, a);
       if (b) tr = Math.min(tr, b);
     }
-    if (tl > 0.6 * D || tr > 0.6 * D) return null;
+    // (A blurred whole note's sides are thicker, and alike.)
+    const side = W > 1.6 * D && Math.abs(tl - tr) < 0.2 * D ? 0.75 * D : 0.6 * D;
+    if (tl > side || tr > side) return null;
     const vRun = x => {
       let a = row, b = row;
       while (px(ctx, x, a - 1) && row - a < 4 * D) a--;
@@ -1407,25 +1563,27 @@
     }
   }
 
-  function countThickRuns(ctx, x, yFrom, yTo, labelsOk) {
-    const { D } = ctx;
+  function countThickRuns(ctx, x, yFrom, yTo, labelsOk, staff) {
+    const { D, T } = ctx;
     const step = yTo > yFrom ? 1 : -1;
     let runs = 0, len = 0, longest = 0, joined = false;
     const lengths = [];
     // With labelsOk, a run counts only if it belongs to the stem's own
     // component (a flag or beam), not a fingering digit or a slur nearby.
     const isOk = (xx, y) => !labelsOk || labelsOk.has(ctx.labels[y * ctx.w + xx]);
-    const close = () => {
-      if (len >= 0.28 * D && joined) { runs++; lengths.push(len); }
+    // What is left of a staff line beside the stem is no beam.
+    const onLine = y => [0, 2, 4, 6, 8].some(k => Math.abs(posY(staff, x, k) - y) < 0.15 * D);
+    const close = y => {
+      if (len >= 0.28 * D && joined && !(ctx.sharpened && len <= T + 3 && onLine(y - step * (len + 1) / 2))) { runs++; lengths.push(len); }
       longest = Math.max(longest, len);
       len = 0; joined = false;
     };
     for (let y = Math.round(yFrom); step > 0 ? y <= yTo : y >= yTo; y += step) {
       const ink = px(ctx, x, y) || px(ctx, x - 1, y) && px(ctx, x + 1, y);
       if (ink) { len++; if (isOk(x, y) || isOk(x - 1, y) || isOk(x + 1, y)) joined = true; continue; }
-      close();
+      close(y);
     }
-    close();
+    close(step > 0 ? Math.floor(yTo) + 1 : Math.ceil(yTo) - 1);
     return { runs, lengths };
   }
 
@@ -1488,7 +1646,7 @@
     for (const off of [0.4, 0.75]) {
       for (const side of [-1, 1]) {
         const x = Math.round(sx + side * (stemHalf + off * D));
-        const r = countThickRuns(ctx, x, yFrom, yTo, stemLabels);
+        const r = countThickRuns(ctx, x, yFrom, yTo, stemLabels, staff);
         let n = 0;
         for (const len of r.lengths) n += len > 1.15 * D ? Math.round(len / (0.75 * D)) : 1;
         count = Math.max(count, n);
@@ -1947,10 +2105,11 @@
         dbg('rest?', Math.round(c.cx), 'h', hD.toFixed(2), 'w', wD.toFixed(2), 'fill', fillRatio.toFixed(2), 'blobs', blobs, 'bottomInk', shape.bottomInk.toFixed(2), 'resid', shape.residual.toFixed(2));
         // A flag rest has a round blob on its head; a slur end or a
         // stray thin stroke does not.
-        if (shape.bottomInk < 0.32 && shape.residual < 0.1 && blobs >= 1) {
+        // (In a small, blurred picture every stroke is thicker.)
+        if ((shape.bottomInk < 0.32 && shape.residual < 0.1 || shape.bottomInk < 0.42 && shape.residual < 0.06) && blobs >= 1) {
           // (An eighth rest is about two spaces tall; blur in a photo adds a
           // little, a sixteenth is about three.)
-          const flags = Math.max(1, Math.min(3, Math.max(blobs, hD < 2.6 ? 1 : hD < 3.4 ? 2 : 3)));
+          const flags = hD < 2.2 ? 1 : Math.max(1, Math.min(3, Math.max(blobs, hD < 2.6 ? 1 : hD < 3.4 ? 2 : 3)));
           rest = { beats: 1 / Math.pow(2, flags), base: ['eighth', '16th', '32nd'][flags - 1] };
         } else if (hD >= 2.1) {
           rest = { beats: 1, base: 'quarter' };

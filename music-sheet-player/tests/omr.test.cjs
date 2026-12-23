@@ -154,3 +154,34 @@ test('tempo: page number first, AI reader word kept', () => {
   assert.deepStrictEqual(OMR.pickTempo({ bpm: 89 }, null), { bpm: 89 });
   assert.strictEqual(OMR.pickTempo(null, null), null);
 });
+
+// A page as it comes in a small screenshot: shrunk until the staff lines are
+// pale grey and the staff space is about 9 pixels.
+function smallCopy(img, f) {
+  const w = Math.floor(img.width * f), h = Math.floor(img.height * f), out = new Uint8Array(w * h);
+  // Every small pixel takes in a little more than its own area (blur).
+  const r = 1.1 / f;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let sum = 0, n = 0;
+    const cx = (x + 0.5) / f, cy = (y + 0.5) / f;
+    for (let yy = Math.max(0, Math.round(cy - r)); yy < Math.min(img.height, cy + r); yy++) {
+      for (let xx = Math.max(0, Math.round(cx - r)); xx < Math.min(img.width, cx + r); xx++) { sum += img.rgba[(yy * img.width + xx) * 4]; n++; }
+    }
+    out[y * w + x] = n ? Math.round(sum / n) : 255;
+  }
+  return { gray: out, width: w, height: h };
+}
+
+for (const [file, space] of [['demo.png', 9], ['demo-piano.png', 9]]) {
+  test(`reads ${file} as a small, pale screenshot`, () => {
+    const img = readPng(path.join(__dirname, '..', file));
+    const full = OMR.recognize(img.rgba, img.width, img.height);
+    const small = smallCopy(img, space / (full.space / full.scale));
+    const res = OMR.recognize(small.gray, small.width, small.height);
+    const list = r => r.events.map(e => `${e.staff}:${e.type === 'note' ? e.pitches.map(p => p.midi).sort().join('+') : 'R'}:${e.beats}`);
+    assert.strictEqual(res.staves.length, full.staves.length);
+    const got = list(res), want = list(full);
+    const alike = want.filter(e => got.includes(e)).length;
+    assert.ok(Math.abs(got.length - want.length) <= 0.05 * want.length && alike >= 0.95 * want.length, `${alike} of ${want.length} notes and rests alike, ${got.length} read`);
+  });
+}

@@ -107,5 +107,26 @@ class Marks(unittest.TestCase):
         self.assertEqual([(b['len'], b['time']) for b in bars], [(2, '2/4')] * 4)
 
 
+# homr puts a chord's tie on one of its notes only.
+CHORD_TIE = """<score-partwise><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+<note><pitch><step>G</step><octave>2</octave></pitch><duration>4</duration><voice>1</voice></note>
+<note><chord/><pitch><step>D</step><octave>3</octave></pitch><duration>4</duration><voice>1</voice><tie type="start"/></note></measure>
+<measure number="2"><note><pitch><step>G</step><octave>2</octave></pitch><duration>4</duration><voice>1</voice></note>
+<note><chord/><pitch><step>D</step><octave>3</octave></pitch><duration>4</duration><voice>1</voice><tie type="stop"/></note></measure>
+<measure number="3"><note><pitch><step>G</step><octave>2</octave></pitch><duration>4</duration><voice>1</voice></note></measure>
+</part></score-partwise>"""
+
+
+class ChordTie(unittest.TestCase):
+    def test_the_whole_chord_is_held(self):
+        r = M.to_result(CHORD_TIE)
+        self.assertEqual([(e['name'], e['beats'], e['measure']) for e in r['events']], [('G2+D3', 8, 0), ('G2', 4, 2)])
+
+    def test_another_chord_keeps_its_new_notes(self):
+        r = M.to_result(CHORD_TIE.replace('<measure number="2"><note><pitch><step>G', '<measure number="2"><note><pitch><step>A'))
+        self.assertEqual([(e['name'], e['beats']) for e in r['events']], [('G2+D3', 4), ('A2', 4), ('G2', 4)])
+
+
 if __name__ == '__main__':
     unittest.main()

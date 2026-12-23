@@ -137,6 +137,22 @@ def text_area_bottom(gray):
     tops = [stats[i] for i in range(1, n) if stats[i][cv2.CC_STAT_WIDTH] > 0.3 * w]
     if not tops:
         return None
+    # A line under a title or a name stands alone; a staff line is followed
+    # by others evenly spaced (or, slanted, has run together with them).
+    reach = 0.06 * max(h, w)
+    ys = sorted({int(s[cv2.CC_STAT_TOP]) for s in tops})
+
+    def in_staff(s):
+        if s[cv2.CC_STAT_HEIGHT] > 0.01 * h:
+            return True
+        y, gaps = int(s[cv2.CC_STAT_TOP]), []
+        for below in ys:
+            if below - y > 3 and len(gaps) < 2:
+                gaps.append(below - y)
+                y = below
+        return len(gaps) == 2 and sum(gaps) < reach and max(gaps) <= 2.3 * min(gaps)
+
+    tops = [s for s in tops if in_staff(s)] or tops
     first = min(tops, key=lambda s: s[cv2.CC_STAT_TOP])
     return int(first[cv2.CC_STAT_TOP] + first[cv2.CC_STAT_HEIGHT])
 

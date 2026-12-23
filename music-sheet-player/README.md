@@ -52,12 +52,12 @@ Each bar also has its beats: strong, weak, medium, weak in 4/4, strong, weak, we
 
 Not yet: pedal marks, tremolo, and tempo words in the middle of a piece.
 
-On 30 self-made piano pages in four music fonts with random marks, clean and as simulated phone photos (2 of these are too blurred for the browser to find any staff). No hairpin or dynamic was found where none is printed:
+On 30 self-made piano pages in four music fonts with random marks, clean and as simulated phone photos. No hairpin or dynamic was found where none is printed:
 
 | Marks (printed) | Clean | Photos |
 | --- | --- | --- |
-| Hairpins, browser (123) | 123 | 116 |
-| Dynamics, browser (116) | 116 | 103 |
+| Hairpins, browser (123) | 123 | 123 |
+| Dynamics, browser (116) | 116 | 111 |
 | Staccato, AI reader (278) | 274 | 265 |
 | Accents, AI reader (162) | 162 | 159 |
 | Tenuto, AI reader (137) | 133 | 137 |
@@ -128,6 +128,8 @@ homr is AGPL-3.0: fine for your own use; offering the server to the public means
 ## How recognition works
 
 Normalize lighting and binarize; measure staff line thickness and spacing from run lengths; rescale so a staff space is about 20 px; deskew; find five-line staves in vertical strips (trying a few slopes in each, so curved lines of a photographed page are followed), link them across the page and trace each line; erase staff and ledger lines. Noteheads are found at the half-space positions where they can sit (solid cores for filled heads, enclosed holes for hollow ones), then stems, beams, flags, dots and accidentals are attached by measuring ink around each head. The header gives clef, key and time signature; rests are classified by shape. If the bars of a line do not add up, the page is read a second time with a slightly darker threshold (faint stems in a photo) and the reading whose bars add up better is kept. All thresholds are in staff spaces, so the scale of the image does not matter.
+
+A small screenshot (a staff space under about 12 px) is enlarged and sharpened first, because its staff lines are pale grey and its strokes run together. If no staff is found, the staff space is measured again with more of the grey counted as ink. On 12 pages shrunk to a staff space of 9 px, 217 of 254 bars are then read as in the full-size page (125 without this); the AI reader does better on such pictures.
 
 ## Tests
 

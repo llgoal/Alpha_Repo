@@ -301,6 +301,15 @@ def to_result(xml_text, width=None, height=None):
             kept.append(ev)
             continue
         tied = [p for p in ev['pitches'] if p['tied'] and (ev['staff'], p['midi']) in open_ties]
+        # homr marks a chord's tie on one of its notes only: when the same
+        # chord follows, all of it is held.
+        if tied and len(tied) < len(ev['pitches']):
+            prev = open_ties[(ev['staff'], tied[0]['midi'])]
+            if {p['midi'] for p in prev['pitches']} == {p['midi'] for p in ev['pitches']}:
+                tied = ev['pitches']
+                for p in ev['pitches']:
+                    p['tie_start'] = any(q['tie_start'] for q in ev['pitches'])
+                    open_ties[(ev['staff'], p['midi'])] = prev
         if tied and len(tied) == len(ev['pitches']):
             prev = open_ties[(ev['staff'], tied[0]['midi'])]
             # Its value in its own bar stays known ("written"): the bars are

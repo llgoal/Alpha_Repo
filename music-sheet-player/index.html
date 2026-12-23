@@ -213,7 +213,7 @@
     <li>Not yet supported in the browser: handwritten music, two melodies on one staff, ties and triplets. With the AI reader on your own computer, ties, triplets and two voices are read too.</li>
   </ul>
 
-  <footer>Piano sound: Salamander Grand Piano by Alexander Holm, CC BY 3.0. Recognition runs in your browser, and on your own computer when the AI reader is on; images go nowhere else. Build 815a1385.</footer>
+  <footer>Piano sound: Salamander Grand Piano by Alexander Holm, CC BY 3.0. Recognition runs in your browser, and on your own computer when the AI reader is on; images go nowhere else. Build f78740e9.</footer>
 </div>
 
 <script src="piano-samples.js"></script>
@@ -221,7 +221,7 @@
 <script src="marks.js?v=741a37fb"></script>
 <script src="order.js?v=0f682448"></script>
 <script src="expression.js?v=a25f52e4"></script>
-<script src="omr.js?v=815a1385"></script>
+<script src="omr.js?v=f78740e9"></script>
 <script>
 (function () {
   'use strict';
@@ -400,10 +400,12 @@
       applyTempo(res);
       const ms = Math.round(performance.now() - t0);
       const notes = res.events.filter(e => e.type === 'note').length;
-      if (!res.staves.length) {
-        setStatus('No staff found. Retake the photo straight on, with the staves level, sharp and filling the frame.', true);
-      } else if (!notes) {
-        setStatus('Found a staff but no notes. Try a closer, sharper photo.', true);
+      if (!notes) {
+        const why = res.staves.length ? 'Found a staff but no notes. Try a closer, sharper picture.'
+          : 'No staff found. Use a larger, sharper picture with the staves level and filling the frame.';
+        // Not the last word while the AI reader is still at work.
+        if (pending) { pending.why = why; setStatus('This browser could not read the picture.'); }
+        else setStatus(why + (server.problem ? ' The AI reader is off (see above); it may still read this one.' : ''), true);
       } else {
         const piano = (res.systems || []).filter(sy => sy.staves.length === 2).length;
         const off = server.problem ? ' Read in this browser only: the AI reader is off (see above).' : '';
@@ -519,7 +521,7 @@
   async function applyServer(p, local) {
     if (server.req !== p.req) return;
     const base = $('status').textContent;
-    setStatus(base + ' Reading again with the AI reader on your computer…');
+    setStatus(base + (p.why ? ' The AI reader on your computer is still reading it, please wait…' : ' Reading again with the AI reader on your computer…'));
     try {
       const srv = await p.answer;
       if (server.req !== p.req || image !== p.img) return; // a newer image came in
@@ -542,7 +544,7 @@
     } catch (e) {
       if (server.req !== p.req) return;
       setBusy(null);
-      setStatus(base + ' (The AI reader could not read it: ' + (e.message || e) + ')');
+      setStatus((p.why || base) + ' (The AI reader could not read it: ' + (e.message || e) + ')', !!p.why);
     }
   }
 
