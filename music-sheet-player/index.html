@@ -3,217 +3,293 @@
 <title>ScoreLens Piano</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#161413">
 <meta charset="utf-8">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,600&family=Inter:wght@400;500;600&display=swap">
 <style>
+  /* The look of the piano itself: black lacquer above and below, ivory
+     keys, a line of red felt, and the score on the music desk between. */
   :root {
-    --bg: #f6f2ea;
-    --paper: #fffdf8;
-    --ink: #1d1b18;
-    --muted: #6d665b;
-    --line: #e2dacb;
-    --accent: #9c2f22;
-    --accent-ink: #ffffff;
-    --accent-soft: #f3ddd5;
-    --staff: rgba(36, 92, 160, 0.55);
-    --head: rgba(36, 92, 160, 0.9);
-    --play: #d9480f;
-    --mark: #7a3e9d;
-    --warn: #8a5a00;
-    --warn-bg: #fbf0d4;
-    --shadow: 0 1px 2px rgba(40, 30, 10, .06), 0 6px 24px rgba(40, 30, 10, .06);
+    --lacquer: #161413; --lacquer-2: #2a2725; --on-lacquer: #f7f4ee; --on-lacquer-soft: #b9b2a7;
+    --felt: #c3242f; --ivory: #fdfcf8; --ivory-edge: #d8d3c8; --key-ink: #1b1917; --key-soft: #645d54;
+    --bg: #ffffff; --ink: #1b1917; --muted: #68625a; --line: #e4e1dc; --hover: #f5f3f0;
+    --error: #b01c28; --warn: #6b4700; --warn-bg: #fdf0cf;
+    /* Drawn on the score, which is white paper in either theme. */
+    --staff: rgba(36, 92, 160, .55); --head: rgba(36, 92, 160, .95); --play: #d3222e; --mark: #7a3e9d;
+    --mark-text: #7a3e9d;
+    --side-l: max(16px, env(safe-area-inset-left, 0px)); --side-r: max(16px, env(safe-area-inset-right, 0px));
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg: #17150f; --paper: #211e17; --ink: #efe9dd; --muted: #a59d8e; --line: #3a352b;
-      --accent: #e07a5f; --accent-ink: #1a0f0b; --accent-soft: #3d2620;
-      --staff: rgba(110, 170, 240, 0.6); --head: rgba(110, 170, 240, 0.95); --play: #ff8a4c; --mark: #c79be6;
-      --warn: #f0c36a; --warn-bg: #3a2f14; --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 24px rgba(0,0,0,.25);
+      --bg: #1f1d1b; --ink: #f1ede6; --muted: #aaa297; --line: #3a3733; --hover: #2a2825;
+      --error: #ff8f8f; --warn: #f3cd7c; --warn-bg: #3a2e12; --mark-text: #cda4ea;
       color-scheme: dark;
     }
   }
   :root[data-theme="dark"] {
-    --bg: #17150f; --paper: #211e17; --ink: #efe9dd; --muted: #a59d8e; --line: #3a352b;
-    --accent: #e07a5f; --accent-ink: #1a0f0b; --accent-soft: #3d2620;
-    --staff: rgba(110, 170, 240, 0.6); --head: rgba(110, 170, 240, 0.95); --play: #ff8a4c; --mark: #c79be6;
-    --warn: #f0c36a; --warn-bg: #3a2f14; --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 24px rgba(0,0,0,.25);
+    --bg: #1f1d1b; --ink: #f1ede6; --muted: #aaa297; --line: #3a3733; --hover: #2a2825;
+    --error: #ff8f8f; --warn: #f3cd7c; --warn-bg: #3a2e12; --mark-text: #cda4ea;
     color-scheme: dark;
   }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; min-width: 0; }
   [hidden] { display: none !important; }
-  body {
-    margin: 0; background: var(--bg); color: var(--ink);
-    font: 15px/1.55 Inter, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-    padding-left: max(16px, env(safe-area-inset-left, 0px));
-    padding-right: max(16px, env(safe-area-inset-right, 0px));
-    padding-block: 20px 48px;
-  }
-  .wrap { max-width: 1080px; margin: 0 auto; }
-  header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
-  h1 { font-family: Fraunces, "Songti SC", serif; font-weight: 600; font-size: 28px; margin: 0; letter-spacing: .01em; }
-  header p { margin: 0; color: var(--muted); }
-  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
-  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; padding: 14px; align-items: center; }
-  .btn {
-    appearance: none; border: 1px solid var(--line); background: var(--paper); color: var(--ink);
-    font: inherit; font-weight: 500; padding: 9px 14px; border-radius: 10px; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 8px; min-height: 42px;
-  }
-  .btn:hover { border-color: var(--muted); }
-  .btn:disabled { opacity: .45; cursor: not-allowed; }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-  .btn svg { width: 18px; height: 18px; flex: none; }
-  .spacer { flex: 1 1 auto; }
-  .tempo { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
-  .tempo input { width: 120px; accent-color: var(--accent); }
-  .tempo output { font-variant-numeric: tabular-nums; color: var(--ink); min-width: 4.5em; }
-  .check { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; min-height: 42px; cursor: pointer; }
-  .check input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
-  select { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); min-height: 42px; }
-  .stage { margin-top: 14px; padding: 12px; position: relative; }
-  .drop {
-    border: 2px dashed var(--line); border-radius: 10px; min-height: 240px;
-    display: grid; place-items: center; text-align: center; color: var(--muted); padding: 24px;
-  }
-  .drop.over { border-color: var(--accent); background: var(--accent-soft); }
-  .drop strong { color: var(--ink); display: block; font-size: 17px; margin-bottom: 4px; }
-.canvas-box { position: relative; overflow: hidden; border-radius: 8px; background: #fff; min-height: 120px; }
-  /* Reading in progress: the whole score while the browser reads, then a
-     banner on top while the AI reader checks it. */
-  .busy { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--paper) 78%, transparent); }
-  .busy.banner { inset: 10px 10px auto 10px; display: block; background: none; }
-  .busy-card { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-radius: 12px; background: var(--paper); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 6px 24px rgba(0,0,0,.18); max-width: min(92%, 460px); }
-  .busy.banner .busy-card { margin: 0 auto; padding: 10px 14px; }
-  .busy-card strong { display: block; font-size: 16px; }
-  .busy-card small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
-  .spinner { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--accent-soft); border-top-color: var(--accent); animation: spin .9s linear infinite; }
-  .busy.banner .spinner { width: 20px; height: 20px; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 Inter, system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+  button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  svg { width: 22px; height: 22px; flex: none; }
+  :focus-visible { outline: 3px solid #4b93e6; outline-offset: 2px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  /* ---------- top: the name, and on the first screen the one button ---------- */
+  .top { background: var(--lacquer); color: var(--on-lacquer); padding-top: env(safe-area-inset-top, 0px); }
+  .top-in { max-width: 1112px; margin: 0 auto; padding: 0 var(--side-r) 0 var(--side-l); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { font: 600 36px/1.1 "Bodoni Moda", Didot, "Times New Roman", serif; margin: 0; white-space: nowrap; }
+  .intro { max-width: 1112px; margin: 0 auto; padding: 8px var(--side-r) 24px var(--side-l); color: var(--on-lacquer-soft); }
+  body:not(.has-score) .top-in { padding-top: 34px; }
+  body:not(.has-score) :is(.top-in, .intro, main) { max-width: 652px; }
+  .has-score .top-in { min-height: 56px; }
+  .has-score h1 { font-size: 22px; }
+  .has-score :is(.intro, .begin, .keys, .start) { display: none; }
+  body:not(.has-score) #newBtn, body:not(.has-score) .dock { display: none; }
+  #newBtn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px 0 11px; border: 0; border-radius: 20px; background: var(--lacquer-2); color: var(--on-lacquer); font-weight: 500; font-size: 15px; white-space: nowrap; }
+  #newBtn svg { width: 19px; height: 19px; }
+
+  .begin { max-width: 652px; margin: 0 auto; padding: 0 var(--side-r) 30px var(--side-l); }
+  #startBtn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 60px; border: 0; border-radius: 30px; background: var(--ivory); color: var(--key-ink); font-size: 19px; font-weight: 600; }
+  #startBtn svg { width: 24px; height: 24px; }
+  #startBtn:active { background: var(--ivory-edge); }
+  .begin p { margin: 10px 0 0; text-align: center; font-size: 14px; color: var(--on-lacquer-soft); }
+  /* One octave, C to B: a picture, not controls. */
+  .keys { border-top: 5px solid var(--felt); }
+  .keys-row { max-width: 620px; margin: 0 auto; height: clamp(130px, 27vh, 230px); display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+  .keys i { position: relative; border-radius: 0 0 7px 7px; background: var(--ivory); box-shadow: inset 0 -9px 0 var(--ivory-edge); }
+  .keys i:is(:nth-child(1), :nth-child(2), :nth-child(4), :nth-child(5), :nth-child(6))::after { content: ""; position: absolute; z-index: 1; top: 0; left: calc(100% + 1px); width: 58%; height: 61%; transform: translateX(-50%); border-radius: 0 0 5px 5px; background: linear-gradient(90deg, #0c0b0a, #35312e 22%, #211e1c 78%, #0c0b0a); box-shadow: inset 0 -7px 0 #100e0d, 0 2px 4px rgba(0, 0, 0, .35); }
+
+  /* ---------- middle ---------- */
+  main { max-width: 1112px; margin: 0 auto; padding: 0 var(--side-r) 32px var(--side-l); }
+  .has-score main { padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px)); }
+  main.over { outline: 3px dashed var(--felt); outline-offset: -6px; }
+  .start { padding-top: 20px; }
+  .examples { display: flex; flex-wrap: wrap; align-items: center; column-gap: 16px; color: var(--muted); }
+  .link { border: 0; background: none; padding: 0; min-height: 44px; color: var(--ink); font-weight: 500; text-decoration: underline; text-decoration-color: var(--felt); text-decoration-thickness: 2px; text-underline-offset: 5px; }
+  .hint { margin: 2px 0 0; color: var(--muted); font-size: 15px; }
+  @media (hover: none) { .mouse-only { display: none; } }
+  .warn { margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); font-size: 15px; }
+  .has-score .warn { margin-bottom: 12px; }
+  .key-form { display: flex; gap: 8px; margin-top: 10px; }
+  .key-form input { flex: 1; font: inherit; padding: 9px 12px; min-height: 44px; border-radius: 10px; border: 1px solid currentColor; background: var(--bg); color: var(--ink); }
+  .key-form button { border: 0; border-radius: 10px; padding: 0 18px; background: var(--lacquer); color: var(--on-lacquer); font-weight: 600; }
+  .status { display: flex; align-items: center; gap: 10px; padding: 12px 0; font-size: 15px; color: var(--muted); }
+  .status:not(:has(#status:not(:empty))) { display: none; }
+  .status.err { color: var(--error); }
+  #statusTime, #busyTime { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .spinner { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--felt); animation: spin .9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+  /* On a phone the score runs from edge to edge: every pixel helps. */
+  .canvas-box { position: relative; background: #fff; min-height: 160px; margin: 0 calc(-1 * var(--side-r)) 0 calc(-1 * var(--side-l)); border-block: 1px solid var(--line); }
   canvas { display: block; width: 100%; height: auto; }
-  .status { margin-top: 10px; color: var(--muted); font-size: 14px; min-height: 1.5em; }
-  .status.err { color: var(--accent); }
-  .facts { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 14px 16px; margin-top: 14px; font-size: 14px; }
-  .facts span { color: var(--muted); }
-  .facts b { font-weight: 600; color: var(--ink); }
-  .warn { margin-top: 10px; padding: 10px 14px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); font-size: 14px; }
-  .key-form { display: flex; gap: 8px; margin-top: 8px; }
-  .key-form input { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 22px 0 10px; font-weight: 600; }
+  .busy { position: absolute; inset: 0; display: flex; justify-content: center; align-items: flex-start; padding: min(22%, 110px) 16px 16px; background: rgba(255, 255, 255, .72); }
+  .busy-card { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 14px; background: var(--lacquer); color: var(--on-lacquer); max-width: 420px; box-shadow: 0 8px 28px rgba(0, 0, 0, .3); }
+  .busy-card .spinner { width: 26px; height: 26px; border-color: #4a4541; border-top-color: #ff6a73; }
+  .busy-card strong { display: block; font-weight: 600; }
+  .busy-card small { display: block; color: var(--on-lacquer-soft); font-size: 14px; }
+
+  details { border-bottom: 1px solid var(--line); }
+  summary { display: flex; align-items: center; gap: 10px; min-height: 54px; cursor: pointer; list-style: none; font-weight: 600; }
+  summary::-webkit-details-marker { display: none; }
+  summary span { margin-left: auto; font-weight: 400; font-size: 15px; color: var(--muted); text-align: right; }
+  summary:not(:has(span))::after { margin-left: auto; }
+  summary::after { content: ""; flex: none; width: 8px; height: 8px; margin-block: -4px 0; margin-right: 4px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  details[open] > summary::after { transform: rotate(225deg); margin-top: 4px; }
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: 7px 18px; margin: 0; padding: 2px 0 18px; font-size: 15px; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; }
   .notes { display: flex; flex-wrap: wrap; gap: 6px; }
-  .part { margin-bottom: 12px; }
-  .part-label { font-size: 12.5px; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
-  .chip {
-    border: 1px solid var(--line); background: var(--paper); color: var(--ink); border-radius: 8px;
-    padding: 4px 9px; font: 500 13px/1.4 Inter, system-ui, sans-serif; cursor: pointer;
-    font-variant-numeric: tabular-nums;
-  }
-  .chip small { color: var(--muted); font-weight: 400; margin-left: 4px; }
-  .chip i { font-style: normal; color: var(--mark); margin-left: 3px; font-weight: 600; }
-  .chip.on i { color: #fff; }
-  .chip.mark { border-color: transparent; background: none; color: var(--mark); padding: 4px 3px; cursor: default; font-style: italic; }
+  .part { padding-bottom: 16px; }
+  .part-label { font-size: 14px; color: var(--muted); margin: 0 0 7px; }
+  .chip { border: 1px solid var(--line); background: none; color: var(--ink); border-radius: 8px; padding: 6px 10px; font-weight: 500; font-size: 14px; line-height: 1.4; }
+  .chip small { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 4px; }
+  .chip i { font-style: normal; color: var(--mark-text); margin-left: 3px; font-weight: 600; }
+  .chip.mark { border-color: transparent; color: var(--mark-text); padding-inline: 3px; font-style: italic; }
   .chip.rest { color: var(--muted); border-style: dashed; }
-  .chip.bar { border: none; background: none; padding: 4px 2px; color: var(--line); cursor: default; }
-  .chip.on { background: var(--play); border-color: var(--play); color: #fff; }
-  .chip.on small { color: #fff; }
-  .help { color: var(--muted); font-size: 14px; max-width: 68ch; }
-  .help li { margin: 3px 0; }
-  footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; }
-  footer a { color: inherit; }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  @media (max-width: 640px) {
-    h1 { font-size: 23px; }
-    .toolbar { gap: 8px; }
-    .btn { padding: 8px 11px; }
-    .spacer { display: none; }
-    .tempo input { width: 100px; }
+  .chip.bar { border: 0; padding-inline: 2px; color: var(--muted); }
+  .chip.on { background: var(--play); border-color: var(--play); }
+  .chip.on, .chip.on small, .chip.on i { color: #fff; }
+  .tips { margin: 0; padding: 0 0 18px 20px; font-size: 15px; color: var(--muted); max-width: 68ch; }
+  .tips li { margin: 6px 0; }
+  footer { margin-top: 22px; color: var(--muted); font-size: 13px; max-width: 68ch; }
+
+  /* ---------- bottom: playing ---------- */
+  .dock { position: fixed; inset: auto 0 0; z-index: 5; background: var(--lacquer); color: var(--on-lacquer); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .place { height: 4px; background: #4a1a1d; }
+  .place div { height: 100%; background: #ea3440; transform: scaleX(0); transform-origin: 0 50%; }
+  .dock-in { max-width: 620px; margin: 0 auto; padding: 0 var(--side-r) 0 var(--side-l); }
+  .controls { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 11px 0; }
+  #setBtn { justify-self: start; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 5px 14px 5px 12px; border: 0; border-radius: 24px; background: var(--lacquer-2); text-align: left; line-height: 1.2; }
+  #setBtn b { display: flex; align-items: center; gap: 4px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #setBtn small { display: block; white-space: nowrap; font-size: 13px; color: var(--on-lacquer-soft); }
+  #setBtn[aria-expanded="true"] { background: var(--on-lacquer); color: var(--lacquer); }
+  #setBtn[aria-expanded="true"] small { color: #57504a; }
+  .quarter { width: 11px; height: 17px; }
+  #playBtn { width: 60px; height: 60px; border: 0; border-radius: 50%; background: var(--on-lacquer); color: var(--lacquer); display: grid; place-items: center; }
+  #playBtn svg { width: 32px; height: 32px; }
+  #stopBtn { justify-self: end; width: 48px; height: 48px; border: 0; border-radius: 50%; background: var(--lacquer-2); display: grid; place-items: center; }
+  #playBtn:disabled, #stopBtn:disabled { opacity: .35; cursor: default; }
+  .play-msg { position: absolute; left: 16px; right: 16px; bottom: calc(100% + 10px); text-align: center; pointer-events: none; }
+  .play-msg span { display: inline-block; padding: 8px 14px; border-radius: 10px; background: var(--lacquer); color: var(--on-lacquer); font-size: 14px; box-shadow: 0 4px 16px rgba(0, 0, 0, .3); }
+  .play-msg span:empty { display: none; }
+
+  .panel { max-height: calc(100vh - 130px); max-height: calc(100dvh - 130px); overflow-y: auto; padding: 8px 0 4px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 0 14px; padding: 9px 0; border-bottom: 1px solid var(--lacquer-2); }
+  .row:has([type="range"]) { flex-wrap: wrap; }
+  .row-name { font-weight: 500; }
+  .row small { display: block; font-size: 13px; color: var(--on-lacquer-soft); font-weight: 400; }
+  .row output { font-variant-numeric: tabular-nums; font-weight: 600; display: flex; align-items: center; gap: 4px; }
+  .row input[type="range"] { flex: 1 0 100%; width: 100%; height: 40px; margin: 0; accent-color: #ea3440; color-scheme: dark; }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; flex: 0 0 min(240px, 72%); padding: 3px; border-radius: 12px; background: var(--lacquer-2); }
+  .seg label { position: relative; display: grid; place-items: center; min-height: 40px; padding: 0 6px; border-radius: 9px; font-size: 15px; cursor: pointer; }
+  .seg input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  .seg label:has(:checked) { background: var(--on-lacquer); color: var(--lacquer); font-weight: 600; }
+  .seg label:has(:focus-visible), .switch:has(:focus-visible) i { outline: 3px solid #4b93e6; outline-offset: 2px; }
+  .switch { cursor: pointer; }
+  .switch i { flex: none; position: relative; width: 52px; height: 32px; border-radius: 16px; background: #4a4541; transition: background .15s; }
+  .switch i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .switch :checked + i { background: #ea3440; }
+  .switch :checked + i::after { transform: translateX(20px); }
+
+  @media (max-width: 374px) {
+    .has-score h1 { font-size: 19px; }
+    #newBtn { padding: 0 12px 0 8px; gap: 5px; font-size: 14px; }
+    #setBtn > svg { display: none; }
+  }
+  @media (min-width: 700px) {
+    .canvas-box { margin-inline: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  }
+  /* A phone on its side: keep the bar low so the staves stay in view. */
+  @media (max-height: 480px) {
+    .controls { padding: 5px 0; }
+    #playBtn, #stopBtn { width: 46px; height: 46px; }
+    #playBtn svg { width: 26px; height: 26px; }
+    .has-score .top-in { min-height: 48px; }
+    .panel { max-height: calc(100vh - 70px); max-height: calc(100dvh - 70px); }
+    .keys-row { height: 110px; }
+    body:not(.has-score) .top-in { padding-top: 16px; }
+    .intro { padding-bottom: 14px; }
+    .begin { padding-bottom: 16px; }
   }
 </style>
 
-<div class="wrap">
-  <header>
+<header class="top">
+  <div class="top-in">
     <h1>ScoreLens Piano</h1>
-    <p>Snap a short piece of sheet music, read the notes, and hear it on a real grand piano.</p>
-  </header>
-
-  <div class="card toolbar">
-    <label class="btn primary" for="fileInput">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>
-      Upload score
-    </label>
-    <input id="fileInput" class="sr" type="file" accept="image/*,application/pdf">
-    <label class="btn" for="cameraInput">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
-      Take photo
-    </label>
-    <input id="cameraInput" class="sr" type="file" accept="image/*" capture="environment">
-    <button class="btn" id="demoBtn" type="button">Melody demo</button>
-    <button class="btn" id="pianoDemoBtn" type="button">Piano demo</button>
-    <span class="spacer"></span>
-    <label class="tempo">Tempo
-      <input id="tempo" type="range" min="40" max="220" step="1" value="96">
-      <output id="tempoOut">♩ = 96</output>
-    </label>
-    <select id="handSel" aria-label="Hands" hidden>
-      <option value="both">Both hands</option>
-      <option value="right">Right hand only</option>
-      <option value="left">Left hand only</option>
-    </select>
-    <select id="clefSel" aria-label="Clef">
-      <option value="">Clef: auto</option>
-      <option value="treble">Treble clef</option>
-      <option value="bass">Bass clef</option>
-    </select>
-    <label class="check" title="Loud and soft, short notes, holds, slowing down and the beat of the bar, as printed. Off: every note alike.">
-      <input id="exprChk" type="checkbox" checked>
-      Expression
-    </label>
-    <button class="btn primary" id="playBtn" type="button" disabled>
-      <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>
-      <span id="playLabel">Play</span>
-    </button>
-    <button class="btn" id="stopBtn" type="button" disabled aria-label="Stop and go back to the start">
-      <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
-      Stop
+    <button id="newBtn" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      New score
     </button>
   </div>
+  <p class="intro">Show it a page of sheet music and hear it on a grand piano.</p>
+  <div class="begin">
+    <button id="startBtn" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      New score
+    </button>
+    <p>Photo, screenshot or PDF</p>
+  </div>
+  <div class="keys" aria-hidden="true"><div class="keys-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+</header>
+<input id="fileInput" class="sr" type="file" accept="image/*,application/pdf" tabindex="-1" aria-hidden="true">
 
-  <div class="card stage">
-    <div class="drop" id="drop">
-      <div><strong>Drop a picture of sheet music here, or paste a screenshot</strong>JPG, PNG or PDF (first page). Or try a demo: a melody, or a piano piece for both hands.</div>
+<main id="main">
+  <div class="warn" id="engineOff" hidden>
+    <div id="engineOffText"></div>
+    <form class="key-form" id="keyForm" hidden>
+      <input id="keyInput" type="text" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="8-digit PIN" aria-label="PIN for the AI reader">
+      <button type="submit">Connect</button>
+    </form>
+  </div>
+  <div class="status" id="statusRow">
+    <span class="spinner" id="statusSpin" aria-hidden="true" hidden></span>
+    <span><span id="status" role="status"></span> <span id="statusTime" aria-hidden="true"></span></span>
+  </div>
+
+  <div class="start">
+    <div class="examples">Or try
+      <button class="link" id="demoBtn" type="button">a melody</button>
+      <button class="link" id="pianoDemoBtn" type="button">a piano piece</button>
     </div>
-    <div class="canvas-box" id="canvasBox" hidden><canvas id="canvas"></canvas>
-      <div class="busy" id="busy" hidden><div class="busy-card"><span class="spinner" aria-hidden="true"></span><div><strong id="busyTitle">Reading the score…</strong><small id="busyNote"></small></div></div></div>
-    </div>
-    <div class="status" id="status" role="status"></div>
-    <div class="status" id="engineNote" hidden>AI reader on: each score is also read by homr on your own computer.</div>
-    <div class="warn" id="engineOff" hidden>
-      <div id="engineOffText"></div>
-      <form class="key-form" id="keyForm" hidden>
-        <input id="keyInput" type="text" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="8-digit PIN" aria-label="PIN for the AI reader">
-        <button class="btn" type="submit">Connect</button>
-      </form>
-    </div>
+    <p class="hint mouse-only">You can also drop a picture on this page, or paste a screenshot.</p>
+    <p class="hint" id="engineNote" hidden>AI reader on: your own computer reads each score too.</p>
+  </div>
+
+  <div class="canvas-box" id="canvasBox" hidden><canvas id="canvas"></canvas>
+    <div class="busy" id="busy" hidden><div class="busy-card"><span class="spinner" aria-hidden="true"></span><div><strong role="status" id="busyTitle"></strong><small><span id="busyNote"></span> <span id="busyTime" aria-hidden="true"></span></small></div></div></div>
   </div>
 
   <div id="resultArea" hidden>
-    <div class="card facts" id="facts"></div>
     <div id="warnings"></div>
-    <h2>Recognized notes (tap one to hear it)</h2>
-    <div id="notes"></div>
+    <details><summary>About this score <span id="factsHint"></span></summary><dl class="facts" id="facts"></dl></details>
+    <details><summary>Notes <span id="notesHint"></span></summary><div id="notes"></div></details>
   </div>
 
-  <h2>Tips for a good read</h2>
-  <ul class="help">
-    <li>Reads printed staves: treble or bass clef, key and time signatures, whole to sixteenth notes, dots, accidentals, rests and simple chords. Piano music (treble and bass staves joined by a brace) plays both hands together.</li>
-    <li>Plays the marks it finds: staccato dots, accents, tenuto, holds, p to f, crescendo and diminuendo (hairpins, and with the AI reader the words too), rit. and a tempo, slurs. Each bar has its strong and weak beats. Turn this off with Expression. Purple shows what was found.</li>
-    <li>Plays repeats with any number of endings (1. 2. 3., or 1.2. and 3.). With the AI reader also "Play 3 times", D.C. and D.S., Fine and Coda, 8va, grace notes and trills.</li>
-    <li>Shoot straight at the page with the staves level and filling the frame, in even light without shadows.</li>
-    <li>Not yet supported in the browser: handwritten music, two melodies on one staff, ties and triplets. With the AI reader on your own computer, ties, triplets and two voices are read too.</li>
-  </ul>
+  <details>
+    <summary>Tips for a good read</summary>
+    <ul class="tips">
+      <li>Shoot straight at the page with the staves level and filling the frame, in even light without shadows.</li>
+      <li>Reads printed staves: treble or bass clef, key and time signatures, whole to sixteenth notes, dots, accidentals, rests and simple chords. Piano music (treble and bass staves joined by a brace) plays both hands together.</li>
+      <li>Plays the marks it finds: staccato dots, accents, tenuto, holds, p to f, crescendo and diminuendo (hairpins, and with the AI reader the words too), rit. and a tempo, slurs. Each bar has its strong and weak beats. Turn this off with Expression in the playback settings. Purple shows what was found.</li>
+      <li>Plays repeats with any number of endings (1. 2. 3., or 1.2. and 3.). With the AI reader also "Play 3 times", D.C. and D.S., Fine and Coda, 8va, grace notes and trills.</li>
+      <li>Not yet supported in the browser: handwritten music, two melodies on one staff, ties and triplets. With the AI reader on your own computer, ties, triplets and two voices are read too.</li>
+    </ul>
+  </details>
 
   <footer>Piano sound: Salamander Grand Piano by Alexander Holm, CC BY 3.0. Recognition runs in your browser, and on your own computer when the AI reader is on; images go nowhere else. Build f78740e9.</footer>
+</main>
+
+<div class="dock" id="dock">
+  <div class="play-msg" role="status"><span id="playMsg"></span></div>
+  <div class="place" aria-hidden="true"><div id="place"></div></div>
+  <div class="dock-in">
+    <div class="panel" id="panel" role="group" aria-label="Playback settings" hidden>
+      <div class="row">
+        <label class="row-name" for="tempo">Tempo</label>
+        <output id="tempoOut" for="tempo"></output>
+        <input id="tempo" type="range" min="40" max="220" step="1" value="96">
+      </div>
+      <div class="row" id="handsRow" role="radiogroup" aria-label="Hands" hidden>
+        <span class="row-name">Hands</span>
+        <div class="seg">
+          <label><input type="radio" name="hands" value="left">Left</label>
+          <label><input type="radio" name="hands" value="both" checked>Both</label>
+          <label><input type="radio" name="hands" value="right">Right</label>
+        </div>
+      </div>
+      <label class="row switch">
+        <span class="row-name">Expression <small>Loud and soft, short notes, holds and the beat, as printed</small></span>
+        <input id="exprChk" class="sr" type="checkbox" role="switch" checked><i aria-hidden="true"></i>
+      </label>
+      <div class="row" role="radiogroup" aria-label="Clef">
+        <span class="row-name">Clef <small>If misread</small></span>
+        <div class="seg">
+          <label><input type="radio" name="clef" value="" checked>Auto</label>
+          <label><input type="radio" name="clef" value="treble">Treble</label>
+          <label><input type="radio" name="clef" value="bass">Bass</label>
+        </div>
+      </div>
+    </div>
+    <div class="controls">
+      <button id="setBtn" type="button" aria-expanded="false" aria-controls="panel">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/></svg>
+        <span><b><span class="sr">Playback settings, tempo </span><svg class="quarter" viewBox="0 0 11 17" fill="currentColor" aria-hidden="true"><ellipse cx="4.2" cy="13.8" rx="4" ry="2.9" transform="rotate(-20 4.2 13.8)"/><path d="M6.7 0h1.5v13H6.7z"/></svg><span id="setTempo"></span></b><small id="setMore"></small></span>
+      </button>
+      <button id="playBtn" type="button" aria-label="Play" disabled>
+        <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"></svg>
+      </button>
+      <button id="stopBtn" type="button" aria-label="Stop and go back to the start" disabled>
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5.5" y="5.5" width="13" height="13" rx="1.5"/></svg>
+      </button>
+    </div>
+  </div>
 </div>
 
 <script src="piano-samples.js"></script>
@@ -246,33 +322,45 @@
   function applyTempo(res) {
     const bpm = res.tempo && res.tempo.bpm ? Math.max(40, Math.min(220, res.tempo.bpm)) : defaultTempo(res);
     $('tempo').value = bpm;
+    showSettings();
+  }
+  const picked = name => document.querySelector(`input[name="${name}"]:checked`).value;
+  // The settings button says how the score will be played.
+  function showSettings() {
+    const bpm = $('tempo').value;
     $('tempoOut').textContent = '♩ = ' + bpm;
+    $('setTempo').textContent = bpm;
+    const plain = !$('exprChk').checked;
+    const hand = $('handsRow').hidden ? '' : { both: 'Both', left: 'Left', right: 'Right' }[picked('hands')];
+    $('setMore').textContent = plain ? (hand ? hand + ', plain' : 'Plain') : hand && hand + (hand === 'Both' ? ' hands' : ' hand');
   }
   let playing = null;  // { startAt, schedule, raf }
   let current = new Set(); // indexes of events sounding now
 
   function setStatus(text, isError) {
     statusEl.textContent = text || '';
-    statusEl.classList.toggle('err', !!isError);
+    $('statusRow').classList.toggle('err', !!isError);
   }
+  // What goes wrong (or takes long) with the sound, just above the bar.
+  function setPlayMsg(text) { $('playMsg').textContent = text || ''; }
 
-  // The reading-in-progress sign over the score, with a running clock.
-  // mode: 'full' covers the score, 'banner' sits on top of it, null hides it.
-  const busy = { timer: 0, t0: 0 };
-  function setBusy(mode, title, note) {
-    clearInterval(busy.timer);
-    const el = $('busy');
-    if (!mode) { el.hidden = true; return; }
-    el.hidden = false;
-    el.classList.toggle('banner', mode === 'banner');
+  // The reading-in-progress sign, with a running clock.
+  // mode: 'full' covers the score, 'check' turns beside the status line
+  // (the score can be played meanwhile), null hides it.
+  let busyTimer = 0;
+  function setBusy(mode, title = '', note = '') {
+    clearInterval(busyTimer);
+    $('busy').hidden = mode !== 'full';
+    $('statusSpin').hidden = mode !== 'check';
+    $('busyTime').textContent = $('statusTime').textContent = '';
+    if (!mode) return;
     $('busyTitle').textContent = title;
-    busy.t0 = performance.now();
-    const tickNote = () => {
-      const s = Math.round((performance.now() - busy.t0) / 1000);
-      $('busyNote').textContent = note + (s >= 2 ? ` (${s} s)` : '');
-    };
-    tickNote();
-    busy.timer = setInterval(tickNote, 1000);
+    $('busyNote').textContent = note;
+    const t0 = performance.now();
+    busyTimer = setInterval(() => {
+      const s = Math.round((performance.now() - t0) / 1000);
+      if (s >= 2) $(mode === 'full' ? 'busyTime' : 'statusTime').textContent = `(${s} s)`;
+    }, 1000);
   }
 
   // Each new score gets a number; work for an older one is dropped.
@@ -331,6 +419,7 @@
     stop();
     const run = ++runId;
     server.req = null; // an AI reading still on its way is for the old score
+    setBusy(null);
     setStatus('Opening the picture…');
     try {
       const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
@@ -349,8 +438,11 @@
 
   function showImage(c) {
     image = c;
-    $('drop').hidden = true;
+    document.body.classList.add('has-score');
     $('canvasBox').hidden = false;
+    // A clef chosen by hand was for the page before.
+    document.querySelector('input[name="clef"][value=""]').checked = true;
+    window.scrollTo(0, 0);
     canvas.width = c.width; canvas.height = c.height;
     draw();
     runRecognition();
@@ -367,8 +459,9 @@
     result = null;
     $('playBtn').disabled = true;
     $('resultArea').hidden = true;
-    setStatus('Recognizing…');
-    setBusy('full', 'Reading the score…', server.ok ? 'In this browser, and by the AI reader on your computer' : 'This takes a few seconds');
+    setStatus('');
+    setPlayMsg('');
+    setBusy('full', 'Reading the score…', server.ok ? 'Here, and with the AI reader' : 'This takes a few seconds');
     // Send the page to the AI reader first, so it works while the browser
     // reads (on a phone the in-browser reading can take several seconds).
     const img = image;
@@ -386,9 +479,10 @@
       try {
         const data = image.getContext('2d').getImageData(0, 0, image.width, image.height).data;
         const opts = {};
-        if ($('clefSel').value) opts.clef = $('clefSel').value;
+        const clef = picked('clef');
+        if (clef) opts.clef = clef;
         res = OMR.recognize(data, image.width, image.height, opts);
-        if ($('clefSel').value) forceClef(res, $('clefSel').value);
+        if (clef) forceClef(res, clef);
       } catch (e) {
         console.error(e);
         setBusy(null);
@@ -396,9 +490,10 @@
         return;
       }
       result = res;
+      res.seconds = (performance.now() - t0) / 1000;
+      $('handsRow').hidden = !hasHands();
       // The tempo printed on the score (♩ = 89), else the default.
       applyTempo(res);
-      const ms = Math.round(performance.now() - t0);
       const notes = res.events.filter(e => e.type === 'note').length;
       if (!notes) {
         const why = res.staves.length ? 'Found a staff but no notes. Try a closer, sharper picture.'
@@ -406,17 +501,12 @@
         // Not the last word while the AI reader is still at work.
         if (pending) { pending.why = why; setStatus('This browser could not read the picture.'); }
         else setStatus(why + (server.problem ? ' The AI reader is off (see above); it may still read this one.' : ''), true);
-      } else {
-        const piano = (res.systems || []).filter(sy => sy.staves.length === 2).length;
-        const off = server.problem ? ' Read in this browser only: the AI reader is off (see above).' : '';
-        setStatus(`Done: ${res.staves.length} ${res.staves.length === 1 ? 'staff' : 'staves'}${piano ? ` (${piano} piano ${piano === 1 ? 'system' : 'systems'}, both hands)` : ''}, ${notes} notes, in ${ms} ms.${off}`);
-      }
+      } else setStatus(`${notes} notes found${server.problem ? ' in this browser only: the AI reader is off (see above)' : ''}.`);
       $('playBtn').disabled = !notes;
-      $('handSel').hidden = !hasHands();
       renderResult();
       draw();
       if (pending) {
-        setBusy('banner', 'The AI reader is checking the notes…', notes ? 'You can already play this first reading' : 'Please wait');
+        setBusy('check');
         applyServer(pending, res);
       } else setBusy(null);
     }, 60);
@@ -467,7 +557,7 @@
     $('engineOff').hidden = !server.problem;
     $('keyForm').hidden = server.problem !== 'key';
     $('engineOffText').textContent = server.problem === 'key'
-      ? 'AI reader off: type its 8-digit PIN once on this phone or computer (on the Mac: cat ~/.scorelens/pin). It is remembered after that.'
+      ? 'AI reader off. Type its 8-digit PIN once and this device remembers it.'
       : server.problem === 'unreachable' ? 'AI reader off: the computer running it did not answer. Scores are read in this browser only.' : '';
   }
 
@@ -521,7 +611,7 @@
   async function applyServer(p, local) {
     if (server.req !== p.req) return;
     const base = $('status').textContent;
-    setStatus(base + (p.why ? ' The AI reader on your computer is still reading it, please wait…' : ' Reading again with the AI reader on your computer…'));
+    setStatus(base + (p.why ? ' The AI reader is still reading it, please wait…' : ' The AI reader is checking them; you can already play.'));
     try {
       const srv = await p.answer;
       if (server.req !== p.req || image !== p.img) return; // a newer image came in
@@ -531,20 +621,23 @@
       if (!srv.events.some(e => e.type === 'note')) throw new Error('no notes');
       stop();
       result = OMR.combine(local, srv, p.f);
+      result.seconds = (performance.now() - p.t0) / 1000;
+      $('handsRow').hidden = !hasHands();
       if (resumeAt == null) applyTempo(result);
+      else showSettings();
       const notes = result.events.filter(e => e.type === 'note').length;
       const nFix = result.fixedBars;
       const fixed = nFix ? ` ${nFix} bar${nFix > 1 ? 's' : ''} put right.` : '';
-      $('handSel').hidden = !hasHands();
       $('playBtn').disabled = false;
+      showPlace();
       renderResult();
       draw();
-      setStatus(`Done with the AI reader (homr): ${notes} notes, in ${((performance.now() - p.t0) / 1000).toFixed(1)} s (reading on the computer: ${srv.seconds} s).${fixed}`);
-      if (resumeAt != null && resumeAt < result.totalBeats) play(resumeAt, ", now with the AI reader's notes");
+      setStatus(`${notes} notes, read by the AI reader.${fixed}`);
+      if (resumeAt != null && resumeAt < result.totalBeats) play(resumeAt);
     } catch (e) {
       if (server.req !== p.req) return;
       setBusy(null);
-      setStatus((p.why || base) + ' (The AI reader could not read it: ' + (e.message || e) + ')', !!p.why);
+      setStatus((p.why || base) + ' The AI reader could not read it: ' + (e.message || e), !!p.why);
     }
   }
 
@@ -650,14 +743,16 @@
       ['Clef', hasHands() ? 'Treble + bass (piano, both hands)' : clefs.join(' + ')],
       ['Key', keyText(s0.key)],
       ['Time', (time === 'C' ? 'C (4/4)' : /^\d+\/\d+$/.test(time || '') ? time + (result.pickup ? ', starts with a pickup' : '') : time ? 'Detected (plays written note values)' : 'Not marked') + beatText(time)],
-      ...(server.ok || server.problem ? [['Reader', result.engine === 'homr' ? 'AI reader (homr)' : server.problem ? 'In the browser (AI reader off)' : 'In the browser']] : []),
+      ...(server.ok || server.problem ? [['Read by', (result.engine === 'homr' ? 'AI reader (homr)' : server.problem ? 'This browser (AI reader off)' : 'This browser') + (result.seconds ? `, in ${result.seconds.toFixed(1)} s` : '')]] : []),
       ['Tempo', result.tempo ? (result.tempo.text ? `${escapeHtml(result.tempo.text)} (♩ = ${result.tempo.bpm})` : `♩ = ${result.tempo.bpm} (from the score)`) : `Not marked (♩ = ${defaultTempo(result)})`],
       ...(result.repeats ? [['Repeats', 'Plays bars ' + spans(result.playOrder)]] : []),
       ...(markText() ? [['Marks', markText()]] : []),
       ['Notes', String(noteEvents.length)],
       ['Length', `${+totalBeats.toFixed(2)} beats`]
     ];
-    $('facts').innerHTML = facts.map(([k, v]) => `<div><span>${k}</span> <b>${v}</b></div>`).join('');
+    $('facts').innerHTML = facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+    $('factsHint').textContent = [keyText(s0.key).replace(/ \(.*/, ''), /^(C|\d+\/\d+)$/.test(time || '') ? time.replace('C', '4/4') : ''].filter(Boolean).join(', ');
+    $('notesHint').textContent = `${noteEvents.length}, tap one to hear it`;
     $('warnings').innerHTML = (result.warnings || []).map(w => `<div class="warn">${escapeHtml(w)}</div>`).join('');
 
     // One row of chips per staff; piano staves are labelled by hand.
@@ -725,7 +820,7 @@
 
   // Events the hand menu lets through.
   function wanted(ev) {
-    const sel = $('handSel').hidden ? 'both' : $('handSel').value;
+    const sel = $('handsRow').hidden ? 'both' : picked('hands');
     return sel === 'both' || !ev.hand || ev.hand === sel;
   }
 
@@ -745,9 +840,9 @@
     const k = 1 / r.scale;
     const D = r.space * k;
     const staffColor = cssVar('--staff') || 'rgba(36,92,160,.55)';
-    const headColor = cssVar('--head') || 'rgba(36,92,160,.9)';
-    const playColor = cssVar('--play') || '#d9480f';
-    const markColor = '#7a3e9d'; // on the white page, whatever the theme
+    const headColor = cssVar('--head') || 'rgba(36,92,160,.95)';
+    const playColor = cssVar('--play') || '#d3222e';
+    const markColor = cssVar('--mark') || '#7a3e9d';
     g.lineWidth = Math.max(1, D * 0.08);
     g.strokeStyle = staffColor;
     for (const s of r.staves) {
@@ -853,25 +948,26 @@
   function loudnessOf(ev, db) { return (ev.hand === 'left' ? 0.625 : 0.75) * Math.pow(10, db / 20); }
 
   // fromBeat: carry on from there (used when a better reading comes in).
-  async function play(fromBeat = 0, note = '') {
+  async function play(fromBeat = 0) {
     if (!result) return;
     const events = result.events;
     const midis = events.filter(e => e.type === 'note' && wanted(e)).flatMap(e => e.pitches.map(p => p.midi));
     if (!midis.length) return;
     let ready;
-    try { ready = PianoPlayer.unlock(); } catch (e) { setStatus(e.message, true); return; }
+    try { ready = PianoPlayer.unlock(); } catch (e) { setPlayMsg(e.message); return; }
     setPlaying(true);
     const request = playing; // stop() or a newer play() replaces this object
-    setStatus('Loading piano sound…');
+    setPlayMsg('');
+    const slow = setTimeout(() => { if (playing === request) setPlayMsg('Loading the piano sound…'); }, 400);
     try {
       await ready;
       await PianoPlayer.load(midis);
     } catch (e) {
       if (playing !== request) return;
       setPlaying(false);
-      setStatus('Could not load the piano sound: ' + (e.message || e), true);
+      setPlayMsg('Could not load the piano sound: ' + (e.message || e));
       return;
-    }
+    } finally { clearTimeout(slow); }
     if (playing !== request) return; // stopped or restarted while loading
     const ctx = PianoPlayer.context;
     // What is struck when, how loud and how long: expression.js.
@@ -887,11 +983,12 @@
     playing.clock = perf.clock;
     playing.startAt = startAt;
     playing.end = Math.max(startAt + from, ...schedule.map(s => s.end));
-    setStatus(`Playing (♩ = ${$('tempo').value})${note}`);
+    setPlayMsg('');
     const tick = () => {
       if (playing !== request) return;
       const now = ctx.currentTime;
-      if (now >= playing.end + 0.2) { stop(); setStatus('Finished.'); return; }
+      if (now >= playing.end + 0.2) { stop(); return; }
+      showPlace();
       setCurrent(schedule.filter(s => now >= s.start && now < s.end).map(s => s.i));
       playing.raf = requestAnimationFrame(tick);
     };
@@ -907,7 +1004,7 @@
       const ready = PianoPlayer.unlock();
       await ready;
       await PianoPlayer.load(ev.pitches.map(p => p.midi));
-    } catch (e) { setStatus('Could not load the piano sound: ' + (e.message || e), true); return; }
+    } catch (e) { setPlayMsg('Could not load the piano sound: ' + (e.message || e)); return; }
     const ctx = PianoPlayer.context;
     // The note as it sounds in the piece, with its signs.
     const perf = ScoreExpression.perform(result, { spb: secondsPerBeat(), expression: $('exprChk').checked });
@@ -923,9 +1020,16 @@
   let pausedAt = null; // beat where playback was paused
   function setPlaying(on) {
     if (on) playing = playing || {};
-    $('playLabel').textContent = on ? 'Pause' : pausedAt != null ? 'Resume' : 'Play';
+    $('playBtn').setAttribute('aria-label', on ? 'Pause' : pausedAt != null ? 'Resume' : 'Play');
     $('playIcon').innerHTML = on ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15l13-7.5z"/>';
     $('stopBtn').disabled = !on && pausedAt == null;
+    showPlace();
+  }
+  // How far into the piece we are, as the line along the top of the bar.
+  function showPlace() {
+    const beat = currentBeat() ?? pausedAt ?? 0;
+    const part = result && result.totalBeats ? Math.min(1, beat / result.totalBeats) : 0;
+    $('place').style.transform = `scaleX(${part})`;
   }
   // The beat now sounding, or null when not playing.
   function currentBeat() {
@@ -937,11 +1041,11 @@
     stop();
     pausedAt = beat;
     setPlaying(false);
-    if (beat != null) setStatus('Paused. Press Resume to carry on, or Stop to go back to the start.');
   }
   function resetPause() { pausedAt = null; setPlaying(!!playing); }
 
   function stop() {
+    setPlayMsg('');
     if (playing && playing.raf) cancelAnimationFrame(playing.raf);
     playing = null;
     if (window.PianoPlayer) PianoPlayer.stopAll();
@@ -955,31 +1059,50 @@
     if (playing) pause();
     else { const from = pausedAt || 0; pausedAt = null; play(from); }
   });
-  $('stopBtn').addEventListener('click', () => { stop(); resetPause(); setStatus('Stopped.'); });
-  $('tempo').addEventListener('input', () => { $('tempoOut').textContent = '♩ = ' + $('tempo').value; });
-  $('tempo').addEventListener('change', () => { if (playing) { const b = currentBeat(); stop(); play(b || 0); } });
-  $('exprChk').addEventListener('change', () => { if (playing) { const b = currentBeat(); stop(); play(b || 0); } });
-  $('clefSel').addEventListener('change', runRecognition);
+  $('stopBtn').addEventListener('click', () => { stop(); resetPause(); });
+  // A setting changed while playing: carry on from the same beat with it.
+  function replay() {
+    showSettings();
+    if (playing) { const b = currentBeat(); stop(); play(b || 0); }
+  }
+  $('tempo').addEventListener('input', showSettings);
+  $('tempo').addEventListener('change', replay);
+  $('exprChk').addEventListener('change', replay);
+  $('handsRow').addEventListener('change', replay);
+  for (const el of document.querySelectorAll('input[name="clef"]')) el.addEventListener('change', runRecognition);
+
+  function openPanel(open) {
+    $('panel').hidden = !open;
+    $('setBtn').setAttribute('aria-expanded', String(open));
+  }
+  $('setBtn').addEventListener('click', () => openPanel($('panel').hidden));
+  document.addEventListener('pointerdown', e => { if (!$('dock').contains(e.target)) openPanel(false); });
+
+  // The plain file picker: on an iPhone it offers the camera, the photo
+  // library and files by itself, so one button does it all.
+  for (const id of ['startBtn', 'newBtn']) $(id).addEventListener('click', () => $('fileInput').click());
   $('fileInput').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });
-  $('cameraInput').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });
   async function openDemo(file) {
     stop();
     const run = ++runId;
     server.req = null;
-    setStatus('Opening demo score…');
+    setBusy(null);
+    setStatus('Opening the example…');
     try { const c = await imageToCanvas(file); if (run === runId) showImage(c); }
-    catch (e) { setStatus('Could not load the demo score.', true); }
+    catch (e) { setStatus('Could not load the example.', true); }
   }
   detectServer();
   $('demoBtn').addEventListener('click', () => openDemo('demo.png'));
   $('pianoDemoBtn').addEventListener('click', () => openDemo('demo-piano.png'));
-  $('handSel').addEventListener('change', () => { if (playing) { const b = currentBeat(); stop(); play(b || 0); } });
+  setPlaying(false);
+  showSettings();
 
-  const stage = document.querySelector('.stage');
-  stage.addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('over'); });
-  stage.addEventListener('dragleave', () => $('drop').classList.remove('over'));
-  stage.addEventListener('drop', e => {
-    e.preventDefault(); $('drop').classList.remove('over');
+  // A picture can be dropped anywhere on the page.
+  const over = on => $('main').classList.toggle('over', on);
+  document.addEventListener('dragover', e => { e.preventDefault(); over(true); });
+  document.addEventListener('dragleave', e => { if (!e.relatedTarget) over(false); });
+  document.addEventListener('drop', e => {
+    e.preventDefault(); over(false);
     const f = e.dataTransfer && e.dataTransfer.files[0];
     if (f) openFile(f);
   });
@@ -988,10 +1111,10 @@
     if (item) openFile(item.getAsFile());
   });
   document.addEventListener('keydown', e => {
-    if (e.code === 'Space' && !/INPUT|SELECT|BUTTON|TEXTAREA/.test(document.activeElement.tagName) && result) {
+    if (e.key === 'Escape' && !$('panel').hidden) { openPanel(false); $('setBtn').focus(); }
+    if (e.code === 'Space' && !/INPUT|BUTTON|SUMMARY/.test(document.activeElement.tagName) && result) {
       e.preventDefault(); $('playBtn').click();
     }
   });
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', draw);
 })();
 </script>

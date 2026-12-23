@@ -10,13 +10,15 @@ From this directory:
 python3 -m http.server 8787
 ```
 
-Then open <http://127.0.0.1:8787/> and press **Melody demo** or **Piano demo**, or upload a PNG/JPG/PDF, take a photo, drag an image in, or paste a screenshot. `mobile.html` redirects to the same page.
+Then open <http://127.0.0.1:8787/> and press **New score** (a PNG, JPG or PDF; a phone also offers its camera), drag an image in, paste a screenshot, or try one of the two examples. `mobile.html` redirects to the same page.
+
+Once a score is open, the bar at the bottom plays, pauses and stops it. The button on its left shows the tempo and the hands, and opens the settings: tempo, hands, expression and clef. **New score**, now at the top, opens the next picture.
 
 ## What v1 reads
 
 - One or more staves of printed (engraved) notation, one voice per staff.
-- Piano music: a treble and a bass staff joined by a brace (or system barline) are read as right and left hand and played together, kept in step bar by bar. A menu plays both hands or one hand alone.
-- Treble and bass clef (alto/tenor are detected but rarely tested); a clef menu overrides detection.
+- Piano music: a treble and a bass staff joined by a brace (or system barline) are read as right and left hand and played together, kept in step bar by bar. A setting plays both hands or one hand alone.
+- Treble and bass clef (alto/tenor are detected but rarely tested); a setting overrides detection, for the page that is open.
 - Key signatures, accidentals (sharp, flat, natural) with bar-long carry.
 - Whole, half, quarter, eighth, sixteenth and thirty-second notes, single and double dots, beams and flags.
 - Whole/half/quarter/eighth/sixteenth rests, barlines, simple chords on one stem.
@@ -24,7 +26,7 @@ Then open <http://127.0.0.1:8787/> and press **Melody demo** or **Piano demo**, 
 - Chords with heads stacked in thirds (e.g. G–B–D in the left hand), and chords with a second, whose two heads sit side by side on either side of the stem (e.g. B♭–C, or B♭–C–E).
 - In a phone photo: a piano system whose brace or barline broke up is still paired by its clefs and spacing, and a key-signature flat whose thin stem broke off is still read.
 - Repeat signs and endings: the music is played with its repeats (e.g. bars 1–12, then 5–10, then the second ending), with any number of endings (1. 2. 3., or "1.2." and "3.", "1.–3." and "4."). In a blurred photo, repeat dots that run into the thick barline are still found from the ink, and a first ending whose repeat sign can't be seen still sends playback back.
-- A metronome mark such as "♩ = 89" above the first staff sets the playback tempo (a dotted or half note is converted to quarter beats). With the AI reader, a tempo word does too: Italian (Adagio, Andante, Moderato, Allegretto, Allegro, Presto…, with molto, poco, con moto…) or English (Slowly, Moderately, Brightly…). Without either, playback starts at ♩ = 96; the slider changes it.
+- A metronome mark such as "♩ = 89" above the first staff sets the playback tempo (a dotted or half note is converted to quarter beats). With the AI reader, a tempo word does too: Italian (Adagio, Andante, Moderato, Allegretto, Allegro, Presto…, with molto, poco, con moto…) or English (Slowly, Moderately, Brightly…). Without either, playback starts at ♩ = 96; the tempo setting changes it.
 - Expression marks, all played: see below.
 - When one hand's notes in a bar do not add up (a missed note or a misread value), that hand is placed by where its notes stand on the page against the other hand, so the hands stay together.
 
@@ -48,7 +50,7 @@ Not yet: handwritten music, and without the AI reader multiple voices on one sta
 | 8va, 8vb with its dashed line | AI reader (OCR) | an octave higher or lower |
 | Play 3 times, 3x; D.C., D.S., al Fine, al Coda | AI reader (OCR); segno and coda signs in the browser | the bars in that order; repeats are not taken again after a D.C. or D.S. |
 
-Each bar also has its beats: strong, weak, medium, weak in 4/4, strong, weak, weak in 3/4, two groups in 6/8, with notes between the beats lightest. The Expression box turns all of this off (every note alike). What was found is shown in purple on the page and between the notes.
+Each bar also has its beats: strong, weak, medium, weak in 4/4, strong, weak, weak in 3/4, two groups in 6/8, with notes between the beats lightest. The Expression switch turns all of this off (every note alike). What was found is shown in purple on the page and between the notes.
 
 Not yet: pedal marks, tremolo, and tempo words in the middle of a piece.
 
