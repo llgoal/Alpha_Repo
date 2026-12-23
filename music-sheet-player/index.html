@@ -40,35 +40,30 @@
   :focus-visible { outline: 3px solid #4b93e6; outline-offset: 2px; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
-  /* ---------- top: the name, and on the first screen the two keys ---------- */
+  /* ---------- top: the name, and on the first screen the one button ---------- */
   .top { background: var(--lacquer); color: var(--on-lacquer); padding-top: env(safe-area-inset-top, 0px); }
   .top-in { max-width: 1112px; margin: 0 auto; padding: 0 var(--side-r) 0 var(--side-l); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   h1 { font: 600 36px/1.1 "Bodoni Moda", Didot, "Times New Roman", serif; margin: 0; white-space: nowrap; }
-  .intro { max-width: 1112px; margin: 0 auto; padding: 8px var(--side-r) 26px var(--side-l); color: var(--on-lacquer-soft); }
+  .intro { max-width: 1112px; margin: 0 auto; padding: 8px var(--side-r) 24px var(--side-l); color: var(--on-lacquer-soft); }
   body:not(.has-score) .top-in { padding-top: 34px; }
   body:not(.has-score) :is(.top-in, .intro, main) { max-width: 652px; }
   .has-score .top-in { min-height: 56px; }
   .has-score h1 { font-size: 22px; }
-  .has-score .intro, .has-score .keys, .has-score .start { display: none; }
+  .has-score :is(.intro, .begin, .keys, .start) { display: none; }
   body:not(.has-score) #newBtn, body:not(.has-score) .dock { display: none; }
   #newBtn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px 0 11px; border: 0; border-radius: 20px; background: var(--lacquer-2); color: var(--on-lacquer); font-weight: 500; font-size: 15px; white-space: nowrap; }
   #newBtn svg { width: 19px; height: 19px; }
 
-  .keys { position: relative; border-top: 5px solid var(--felt); }
-  .keys-row { position: relative; max-width: 620px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; overflow: hidden; }
-  .key {
-    border: 0; border-radius: 0 0 12px 12px; height: clamp(236px, 40vh, 330px); padding: 0 10px 30px;
-    background: var(--ivory); color: var(--key-ink); box-shadow: inset 0 -12px 0 var(--ivory-edge);
-    display: flex; flex-direction: column; align-items: center; justify-content: flex-end; text-align: center;
-  }
-  .key svg { width: 34px; height: 34px; margin-bottom: 8px; }
-  .key strong { font-size: 18px; font-weight: 600; line-height: 1.25; }
-  .key small { font-size: 13px; color: var(--key-soft); }
-  .key:active { box-shadow: inset 0 -5px 0 var(--ivory-edge); padding-bottom: 23px; }
-  .key:focus-visible { outline-offset: -6px; }
-  .keys-row i { position: absolute; top: 0; left: 50%; width: 27%; height: 46%; transform: translateX(-50%); border-radius: 0 0 7px 7px; background: linear-gradient(90deg, #0c0b0a, #35312e 22%, #211e1c 78%, #0c0b0a); box-shadow: inset 0 -9px 0 #100e0d, 0 3px 5px rgba(0, 0, 0, .35); pointer-events: none; }
-  .keys-row i:nth-of-type(2) { left: 0; }
-  .keys-row i:nth-of-type(3) { left: 100%; }
+  .begin { max-width: 652px; margin: 0 auto; padding: 0 var(--side-r) 30px var(--side-l); }
+  #startBtn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 60px; border: 0; border-radius: 30px; background: var(--ivory); color: var(--key-ink); font-size: 19px; font-weight: 600; }
+  #startBtn svg { width: 24px; height: 24px; }
+  #startBtn:active { background: var(--ivory-edge); }
+  .begin p { margin: 10px 0 0; text-align: center; font-size: 14px; color: var(--on-lacquer-soft); }
+  /* One octave, C to B: a picture, not controls. */
+  .keys { border-top: 5px solid var(--felt); }
+  .keys-row { max-width: 620px; margin: 0 auto; height: clamp(130px, 27vh, 230px); display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+  .keys i { position: relative; border-radius: 0 0 7px 7px; background: var(--ivory); box-shadow: inset 0 -9px 0 var(--ivory-edge); }
+  .keys i:is(:nth-child(1), :nth-child(2), :nth-child(4), :nth-child(5), :nth-child(6))::after { content: ""; position: absolute; z-index: 1; top: 0; left: calc(100% + 1px); width: 58%; height: 61%; transform: translateX(-50%); border-radius: 0 0 5px 5px; background: linear-gradient(90deg, #0c0b0a, #35312e 22%, #211e1c 78%, #0c0b0a); box-shadow: inset 0 -7px 0 #100e0d, 0 2px 4px rgba(0, 0, 0, .35); }
 
   /* ---------- middle ---------- */
   main { max-width: 1112px; margin: 0 auto; padding: 0 var(--side-r) 32px var(--side-l); }
@@ -178,9 +173,10 @@
     #playBtn svg { width: 26px; height: 26px; }
     .has-score .top-in { min-height: 48px; }
     .panel { max-height: calc(100vh - 70px); max-height: calc(100dvh - 70px); }
-    .key { height: 190px; }
+    .keys-row { height: 110px; }
     body:not(.has-score) .top-in { padding-top: 16px; }
     .intro { padding-bottom: 14px; }
+    .begin { padding-bottom: 16px; }
   }
 </style>
 
@@ -193,22 +189,16 @@
     </button>
   </div>
   <p class="intro">Show it a page of sheet music and hear it on a grand piano.</p>
-  <div class="keys">
-    <div class="keys-row">
-      <button class="key" id="cameraBtn" type="button">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
-        <strong>Take photo</strong><small>Straight on, in even light</small>
-      </button>
-      <button class="key" id="fileBtn" type="button">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l5 5v13H6zM14 3v5h5"/><path d="M11 17.2V12l4-.9v5.2"/><circle cx="9.8" cy="17.2" r="1.2"/><circle cx="13.8" cy="16.3" r="1.2"/></svg>
-        <strong>Choose file</strong><small>Photo, screenshot or PDF</small>
-      </button>
-      <i></i><i></i><i></i>
-    </div>
+  <div class="begin">
+    <button id="startBtn" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      New score
+    </button>
+    <p>Photo, screenshot or PDF</p>
   </div>
+  <div class="keys" aria-hidden="true"><div class="keys-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
 </header>
 <input id="fileInput" class="sr" type="file" accept="image/*,application/pdf" tabindex="-1" aria-hidden="true">
-<input id="cameraInput" class="sr" type="file" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
 
 <main id="main">
   <div class="warn" id="engineOff" hidden>
@@ -1088,13 +1078,10 @@
   $('setBtn').addEventListener('click', () => openPanel($('panel').hidden));
   document.addEventListener('pointerdown', e => { if (!$('dock').contains(e.target)) openPanel(false); });
 
-  // The plain file picker: on a phone it offers the photo library, the
-  // camera and files, so one button is enough once a score is open.
-  $('fileBtn').addEventListener('click', () => $('fileInput').click());
-  $('newBtn').addEventListener('click', () => $('fileInput').click());
-  $('cameraBtn').addEventListener('click', () => $('cameraInput').click());
+  // The plain file picker: on an iPhone it offers the camera, the photo
+  // library and files by itself, so one button does it all.
+  for (const id of ['startBtn', 'newBtn']) $(id).addEventListener('click', () => $('fileInput').click());
   $('fileInput').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });
-  $('cameraInput').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });
   async function openDemo(file) {
     stop();
     const run = ++runId;
