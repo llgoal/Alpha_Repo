@@ -5,59 +5,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const zlib = require('zlib');
 const OMR = require('../omr.js');
-
-// Minimal PNG reader (8-bit, non-interlaced) so the tests need no packages.
-function readPng(file) {
-  const buf = fs.readFileSync(file);
-  let pos = 8, width = 0, height = 0, depth = 0, type = 0;
-  const idat = [];
-  while (pos < buf.length) {
-    const len = buf.readUInt32BE(pos);
-    const kind = buf.toString('ascii', pos + 4, pos + 8);
-    const data = buf.subarray(pos + 8, pos + 8 + len);
-    if (kind === 'IHDR') {
-      width = data.readUInt32BE(0); height = data.readUInt32BE(4);
-      depth = data[8]; type = data[9];
-      if (depth !== 8 || data[12] !== 0) throw new Error('unsupported PNG ' + file);
-    } else if (kind === 'IDAT') idat.push(data);
-    else if (kind === 'IEND') break;
-    pos += 12 + len;
-  }
-  const channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[type];
-  const raw = zlib.inflateSync(Buffer.concat(idat));
-  const stride = width * channels;
-  const pix = Buffer.alloc(stride * height);
-  for (let y = 0; y < height; y++) {
-    const f = raw[y * (stride + 1)];
-    const src = y * (stride + 1) + 1, dst = y * stride;
-    for (let x = 0; x < stride; x++) {
-      const a = x >= channels ? pix[dst + x - channels] : 0;
-      const b = y > 0 ? pix[dst - stride + x] : 0;
-      const c = x >= channels && y > 0 ? pix[dst - stride + x - channels] : 0;
-      let v = raw[src + x];
-      if (f === 1) v += a;
-      else if (f === 2) v += b;
-      else if (f === 3) v += (a + b) >> 1;
-      else if (f === 4) {
-        const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
-        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-      }
-      pix[dst + x] = v & 255;
-    }
-  }
-  const rgba = new Uint8ClampedArray(width * height * 4);
-  for (let i = 0; i < width * height; i++) {
-    const s = i * channels;
-    const g = pix[s];
-    rgba[i * 4] = channels >= 3 ? pix[s] : g;
-    rgba[i * 4 + 1] = channels >= 3 ? pix[s + 1] : g;
-    rgba[i * 4 + 2] = channels >= 3 ? pix[s + 2] : g;
-    rgba[i * 4 + 3] = channels === 4 ? pix[s + 3] : channels === 2 ? pix[s + 1] : 255;
-  }
-  return { width, height, rgba };
-}
+const readPng = require('./png.cjs');
 
 const dir = path.join(__dirname, 'fixtures');
 for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.json')).sort()) {
@@ -205,3 +154,34 @@ test('tempo: page number first, AI reader word kept', () => {
   assert.deepStrictEqual(OMR.pickTempo({ bpm: 89 }, null), { bpm: 89 });
   assert.strictEqual(OMR.pickTempo(null, null), null);
 });
+
+// A page as it comes in a small screenshot: shrunk until the staff lines are
+// pale grey and the staff space is about 9 pixels.
+function smallCopy(img, f) {
+  const w = Math.floor(img.width * f), h = Math.floor(img.height * f), out = new Uint8Array(w * h);
+  // Every small pixel takes in a little more than its own area (blur).
+  const r = 1.1 / f;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let sum = 0, n = 0;
+    const cx = (x + 0.5) / f, cy = (y + 0.5) / f;
+    for (let yy = Math.max(0, Math.round(cy - r)); yy < Math.min(img.height, cy + r); yy++) {
+      for (let xx = Math.max(0, Math.round(cx - r)); xx < Math.min(img.width, cx + r); xx++) { sum += img.rgba[(yy * img.width + xx) * 4]; n++; }
+    }
+    out[y * w + x] = n ? Math.round(sum / n) : 255;
+  }
+  return { gray: out, width: w, height: h };
+}
+
+for (const [file, space] of [['demo.png', 9], ['demo-piano.png', 9]]) {
+  test(`reads ${file} as a small, pale screenshot`, () => {
+    const img = readPng(path.join(__dirname, '..', file));
+    const full = OMR.recognize(img.rgba, img.width, img.height);
+    const small = smallCopy(img, space / (full.space / full.scale));
+    const res = OMR.recognize(small.gray, small.width, small.height);
+    const list = r => r.events.map(e => `${e.staff}:${e.type === 'note' ? e.pitches.map(p => p.midi).sort().join('+') : 'R'}:${e.beats}`);
+    assert.strictEqual(res.staves.length, full.staves.length);
+    const got = list(res), want = list(full);
+    const alike = want.filter(e => got.includes(e)).length;
+    assert.ok(Math.abs(got.length - want.length) <= 0.05 * want.length && alike >= 0.95 * want.length, `${alike} of ${want.length} notes and rests alike, ${got.length} read`);
+  });
+}

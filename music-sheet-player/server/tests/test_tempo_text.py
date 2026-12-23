@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tempo_text import find_tempo, tempo_of_text  # noqa: E402
+from tempo_text import find_tempo, tempo_of_text, text_area_bottom  # noqa: E402
 
 
 def bpm(text):
@@ -49,6 +49,19 @@ class TempoText(unittest.TestCase):
         texts = [('1', 40, 300), ('Andante', 52, 120), ('Allegro', 400, 100)]
         self.assertEqual(find_tempo(texts)['bpm'], 84)
         self.assertIsNone(find_tempo([('3', 10, 10)]))
+
+    def test_a_line_under_a_name_is_no_staff(self):
+        try:
+            import cv2  # noqa: F401
+            import numpy as np
+        except ImportError:
+            self.skipTest('needs OpenCV')
+        page = np.full((1200, 900), 255, np.uint8)
+        page[137:139, 560:890] = 60  # "Name of the book" underlined
+        for top in (203, 298):
+            for k in range(5):
+                page[top + 9 * k, 40:890] = 120
+        self.assertAlmostEqual(text_area_bottom(page), 205, delta=4)
 
 
 if __name__ == '__main__':

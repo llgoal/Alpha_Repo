@@ -2,15 +2,25 @@
 
 Only the parts of MusicXML that homr writes are read: one piano part with
 one or two staves, notes (chords, voices, ties), rests, backup/forward,
-key/clef/time, repeat barlines and first/second endings. homr also leaves
-the image position of every note in a comment ("imgpos: x, y"), which the
-app uses to light up the notes while playing.
+key/clef/time, repeat barlines and endings, and what shapes the playing:
+staccato and other signs at a note, slurs, dynamics and grace notes. homr
+also leaves the image position of every note in a comment ("imgpos: x, y"),
+which the app uses to light up the notes while playing.
 """
 import re
 import xml.etree.ElementTree as ET
 
 STEPS = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
 NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
+# Signs at a note, by their names in the app. homr's tremolo is left out: it
+# often sees one where there is none.
+SIGNS = {
+    'staccato': 'staccato', 'staccatissimo': 'staccatissimo', 'spiccato': 'staccatissimo',
+    'tenuto': 'tenuto', 'detached-legato': 'portato', 'accent': 'accent', 'strong-accent': 'marcato',
+    'breath-mark': 'breath', 'caesura': 'breath', 'fermata': 'fermata', 'arpeggiate': 'arpeggio',
+    'trill-mark': 'trill', 'mordent': 'mordent', 'inverted-mordent': 'mordent', 'turn': 'turn', 'inverted-turn': 'turn',
+}
+DYNAMICS = {'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'fp', 'sf', 'sfz', 'fz', 'rf', 'rfz', 'sfp'}
 IMGPOS = re.compile(r'imgpos:\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)')
 
 
@@ -26,6 +36,27 @@ def _int(el, path, default=0):
         return default
 
 
+def _signs(note):
+    """(signs, slur starts, slur stops) written at one <note>."""
+    signs, starts, stops = [], False, False
+    for group in note.findall('notations'):
+        for el in group.iter():
+            tag = el.tag if isinstance(el.tag, str) else ''
+            if tag in SIGNS and SIGNS[tag] not in signs:
+                signs.append(SIGNS[tag])
+            elif tag == 'slur':
+                starts = starts or el.get('type') == 'start'
+                stops = stops or el.get('type') == 'stop'
+    return signs, starts, stops
+
+
+def _pitch(note):
+    step = note.findtext('pitch/step')
+    octave = int(note.findtext('pitch/octave') or 4)
+    alter = int(float(note.findtext('pitch/alter') or 0))
+    return (octave + 1) * 12 + STEPS.get(step, 0) + alter
+
+
 def parse(xml_text):
     parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
     root = ET.fromstring(xml_text.encode('utf-8') if isinstance(xml_text, str) else xml_text, parser=parser)
@@ -35,8 +66,10 @@ def parse(xml_text):
 
     divisions = 1
     nstaves = 1
-    clefs, keys, time = {}, 0, None
+    clefs, keys, time, now = {}, 0, None, None
     measures = []  # each: {'notes': [...], 'len': divs, flags}
+    dyn = None  # a dynamic waiting for the note it stands before
+    grace = []  # grace notes waiting for their main note
     for m in part.findall('measure'):
         cur = 0
         maxpos = 0
@@ -51,8 +84,9 @@ def parse(xml_text):
                 if k is not None and k.text:
                     keys = int(k.text)
                 t = el.find('time')
-                if t is not None and time is None:
-                    time = '%s/%s' % (t.findtext('beats'), t.findtext('beat-type'))
+                if t is not None:
+                    now = '%s/%s' % (t.findtext('beats'), t.findtext('beat-type'))
+                    time = time or now
                 for c in el.findall('clef'):
                     clefs.setdefault(int(c.get('number', '1')), c.findtext('sign'))
             elif tag == 'backup':
@@ -76,8 +110,15 @@ def parse(xml_text):
                 for e in el.findall('ending'):
                     nums = [int(x) for x in re.findall(r'\d+', e.get('number', ''))]
                     meas['endings'].append((e.get('type'), nums[0] if nums else None))
+            elif tag == 'direction':
+                for d in el.findall('direction-type/dynamics'):
+                    for c in d:
+                        if c.tag in DYNAMICS:
+                            dyn = c.tag
             elif tag == 'note':
                 if el.find('grace') is not None:
+                    if el.find('pitch') is not None:
+                        grace.append(_pitch(el))
                     continue
                 dur = _int(el, 'duration')
                 chord = el.find('chord') is not None
@@ -102,14 +143,68 @@ def parse(xml_text):
                     'pos': pos,
                 }
                 if not n['rest']:
-                    step = el.findtext('pitch/step')
-                    octave = int(el.findtext('pitch/octave') or 4)
-                    alter = int(float(el.findtext('pitch/alter') or 0))
-                    n['midi'] = (octave + 1) * 12 + STEPS.get(step, 0) + alter
+                    n['midi'] = _pitch(el)
+                n['signs'], n['slur_start'], n['slur_stop'] = _signs(el)
+                if dyn and not n['hidden']:
+                    n['dyn'], dyn = dyn, None
+                if grace and not n['rest']:
+                    n['grace'], grace = grace, []
                 meas['notes'].append(n)
         meas['len'] = maxpos
+        meas['time'] = now
         measures.append(meas)
     return {'divisions': divisions, 'nstaves': nstaves, 'clefs': clefs, 'fifths': keys, 'time': time, 'measures': measures}
+
+
+def _add_signs(ev, n):
+    """Puts a note's signs on its event (a chord's notes share them)."""
+    for sign in n['signs']:
+        if sign not in ev.setdefault('art', []):
+            ev['art'].append(sign)
+    if not ev.get('art'):
+        ev.pop('art', None)
+    if n['slur_start']:
+        ev['slurStart'] = True
+    if n['slur_stop']:
+        ev['slurStop'] = True
+    if n.get('grace') and 'grace' not in ev:
+        ev['grace'] = n['grace']
+
+
+def _carry_over(prev, ev):
+    """What is written at the end of a tie counts for the note that sounds:
+    a hold, or the start or end of a slur."""
+    for sign in ev.get('art', []):
+        if sign in ('fermata', 'breath') and sign not in prev.setdefault('art', []):
+            prev['art'].append(sign)
+    if ev.get('slurStop'):
+        prev['slurStop'] = True
+    if ev.get('slurStart'):
+        prev['slurStart'] = True
+
+
+def _bars(measures, div):
+    """Length, repeat signs and endings of every bar, for the app to work
+    out the playing order (it also knows the words on the page). Bars under
+    one ending bracket share a number of their own ("volta")."""
+    out = [{'len': m['len'] / div, 'time': m['time'],
+            'startRepeat': m['start_repeat'], 'endRepeat': m['end_repeat']} for m in measures]
+    starts = [(i, num) for i, m in enumerate(measures) for typ, num in m['endings'] if typ == 'start']
+    for k, (i, _) in enumerate(starts):
+        following, number = starts[k + 1] if k + 1 < len(starts) else (len(measures), 1)
+        # Up to its written end, its repeat sign or the next ending of the
+        # same repeat. With no end to be seen it is taken for one bar; the
+        # bars after it are played all the same.
+        last = following - 1 if number and number > 1 else i
+        for j in range(i, following):
+            if j > i and measures[j]['start_repeat']:
+                break
+            if measures[j]['end_repeat'] or any(typ in ('stop', 'discontinue') for typ, _ in measures[j]['endings']):
+                last = j
+                break
+        for j in range(i, last + 1):
+            out[j]['volta'] = k + 1
+    return out
 
 
 def to_result(xml_text, width=None, height=None):
@@ -136,11 +231,29 @@ def to_result(xml_text, width=None, height=None):
                 j += 1
             if j < len(d['measures']):
                 d['measures'][j]['start_repeat'] = True
+    # What a dropped bar carries belongs to the bars beside it.
+    for i, m in enumerate(d['measures']):
+        if m['notes']:
+            continue
+        before = next((q for q in reversed(d['measures'][:i]) if q['notes']), None)
+        after = next((q for q in d['measures'][i + 1:] if q['notes']), None)
+        for typ, num in m['endings']:
+            if typ == 'start' and after:
+                after['endings'].insert(0, (typ, num))
+            elif typ != 'start' and before:
+                before['endings'].append((typ, num))
+        if m['end_repeat'] and before:
+            before['end_repeat'] = True
+        if m['start_repeat'] and after:
+            after['start_repeat'] = True
 
-    events = []
+    events, dynamics = [], []
     for mi, m in enumerate(measures):
         last_by_key = {}
         for n in m['notes']:
+            if n.get('dyn'):
+                x, y = n['pos'] or (None, None)
+                dynamics.append({'text': n['dyn'], 'measure': mi, 'off': n['onset'] / div, 'x': x, 'y': y})
             if n['hidden'] and n['rest']:
                 continue
             staff = n['staff'] - 1 if two else 0
@@ -150,7 +263,9 @@ def to_result(xml_text, width=None, height=None):
             off = n['onset'] / div
             if n['rest']:
                 x, y = n['pos'] or (None, None)
-                events.append({'type': 'rest', 'beats': beats, 'staff': staff, 'measure': mi, 'off': off, 'x': x, 'y': y})
+                ev = {'type': 'rest', 'beats': beats, 'staff': staff, 'measure': mi, 'off': off, 'x': x, 'y': y}
+                _add_signs(ev, n)
+                events.append(ev)
                 continue
             p = {'midi': n['midi'], 'name': note_name(n['midi']), 'tied': n['tie_stop'], 'tie_start': n['tie_start']}
             if n['pos']:
@@ -159,10 +274,12 @@ def to_result(xml_text, width=None, height=None):
             if n['chord'] and k in last_by_key:
                 ev = last_by_key[k]
                 ev['pitches'].append(p)
+                _add_signs(ev, n)
                 continue
             ev = {'type': 'note', 'pitches': [p], 'beats': beats, 'staff': staff, 'measure': mi, 'off': off}
             if n['pos']:
                 ev['x'], ev['y'] = n['pos']
+            _add_signs(ev, n)
             last_by_key[k] = ev
             events.append(ev)
 
@@ -184,9 +301,23 @@ def to_result(xml_text, width=None, height=None):
             kept.append(ev)
             continue
         tied = [p for p in ev['pitches'] if p['tied'] and (ev['staff'], p['midi']) in open_ties]
+        # homr marks a chord's tie on one of its notes only: when the same
+        # chord follows, all of it is held.
+        if tied and len(tied) < len(ev['pitches']):
+            prev = open_ties[(ev['staff'], tied[0]['midi'])]
+            if {p['midi'] for p in prev['pitches']} == {p['midi'] for p in ev['pitches']}:
+                tied = ev['pitches']
+                for p in ev['pitches']:
+                    p['tie_start'] = any(q['tie_start'] for q in ev['pitches'])
+                    open_ties[(ev['staff'], p['midi'])] = prev
         if tied and len(tied) == len(ev['pitches']):
             prev = open_ties[(ev['staff'], tied[0]['midi'])]
+            # Its value in its own bar stays known ("written"): the bars are
+            # counted with that.
+            if ev['measure'] != prev['measure']:
+                prev.setdefault('written', prev['beats'])
             prev['beats'] += ev['beats']
+            _carry_over(prev, ev)
             for p in ev['pitches']:
                 if not p['tie_start']:
                     open_ties.pop((ev['staff'], p['midi']), None)
@@ -220,7 +351,6 @@ def to_result(xml_text, width=None, height=None):
         t += measures[mi]['len'] / div
     for ev in events:
         ev['start'] = ev['starts'][0] if ev['starts'] else 0
-        ev.pop('off', None)
 
     has_rep = any(m['start_repeat'] or m['end_repeat'] or m['endings'] for m in measures)
     return {
@@ -229,8 +359,10 @@ def to_result(xml_text, width=None, height=None):
         'staves': staves,
         'systems': [{'staves': [0, 1]}] if two else [{'staves': [0]}],
         'events': events,
+        'dynamics': dynamics,
         'totalBeats': t,
         'measures': len(measures),
+        'bars': _bars(measures, div),
         'playOrder': [mi + 1 for mi in order],
         'repeats': has_rep,
         'tempo': None,

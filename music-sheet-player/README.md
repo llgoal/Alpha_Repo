@@ -23,11 +23,47 @@ Then open <http://127.0.0.1:8787/> and press **Melody demo** or **Piano demo**, 
 - Ledger lines above and below the staff, slightly rotated photos, uneven lighting, and phone photos of a book page whose lines bend toward the spine or the edge.
 - Chords with heads stacked in thirds (e.g. G–B–D in the left hand), and chords with a second, whose two heads sit side by side on either side of the stem (e.g. B♭–C, or B♭–C–E).
 - In a phone photo: a piano system whose brace or barline broke up is still paired by its clefs and spacing, and a key-signature flat whose thin stem broke off is still read.
-- Repeat signs and first/second endings: the music is played with its repeats (e.g. bars 1–12, then 5–10, then the second ending). In a blurred photo, repeat dots that run into the thick barline are still found from the ink, and a first ending whose repeat sign can't be seen still sends playback back.
+- Repeat signs and endings: the music is played with its repeats (e.g. bars 1–12, then 5–10, then the second ending), with any number of endings (1. 2. 3., or "1.2." and "3.", "1.–3." and "4."). In a blurred photo, repeat dots that run into the thick barline are still found from the ink, and a first ending whose repeat sign can't be seen still sends playback back.
 - A metronome mark such as "♩ = 89" above the first staff sets the playback tempo (a dotted or half note is converted to quarter beats). With the AI reader, a tempo word does too: Italian (Adagio, Andante, Moderato, Allegretto, Allegro, Presto…, with molto, poco, con moto…) or English (Slowly, Moderately, Brightly…). Without either, playback starts at ♩ = 96; the slider changes it.
+- Expression marks, all played: see below.
 - When one hand's notes in a bar do not add up (a missed note or a misread value), that hand is placed by where its notes stand on the page against the other hand, so the hands stay together.
 
-Not yet: handwritten music, multiple voices on one staff, ties, triplets, repeats and dynamics. The time signature is detected but playback follows the written note values.
+Not yet: handwritten music, and without the AI reader multiple voices on one staff, ties and triplets. The time signature is detected but playback follows the written note values.
+
+## Expression
+
+| Marks | Read by | Played as |
+| --- | --- | --- |
+| Staccato dot, staccatissimo | browser (dot only), AI reader | half (a third) of the written length, stopped at once; not louder |
+| Tenuto, staccato under a slur | browser, AI reader | full length; three quarters |
+| Accent `>`, marcato `^`, sf, sfz, fz, fp | browser, AI reader | 3.5 to 6 dB louder on that note |
+| ppp to fff | both, put together | −15 to +9 dB against mf; softer notes also sound darker |
+| Crescendo and diminuendo hairpins | browser | grows or fades to the next dynamic, or by one step |
+| cresc., decresc., dim. | AI reader (OCR) | the same, to the next mark or for four bars |
+| "1st time f, 2nd time p" | AI reader (OCR) | each time through at its own loudness |
+| Fermata, breath mark | browser (fermata), AI reader | the beat waits |
+| rit., rall., accel., a tempo (poco, molto) | AI reader (OCR) | the beat slows down or speeds up and comes back |
+| Slurs | AI reader | notes joined, the last one lifted |
+| Grace notes, trill, mordent, turn, rolled chord | AI reader | played out |
+| 8va, 8vb with its dashed line | AI reader (OCR) | an octave higher or lower |
+| Play 3 times, 3x; D.C., D.S., al Fine, al Coda | AI reader (OCR); segno and coda signs in the browser | the bars in that order; repeats are not taken again after a D.C. or D.S. |
+
+Each bar also has its beats: strong, weak, medium, weak in 4/4, strong, weak, weak in 3/4, two groups in 6/8, with notes between the beats lightest. The Expression box turns all of this off (every note alike). What was found is shown in purple on the page and between the notes.
+
+Not yet: pedal marks, tremolo, and tempo words in the middle of a piece.
+
+On 30 self-made piano pages in four music fonts with random marks, clean and as simulated phone photos. No hairpin or dynamic was found where none is printed:
+
+| Marks (printed) | Clean | Photos |
+| --- | --- | --- |
+| Hairpins, browser (123) | 123 | 123 |
+| Dynamics, browser (116) | 116 | 111 |
+| Staccato, AI reader (278) | 274 | 265 |
+| Accents, AI reader (162) | 162 | 159 |
+| Tenuto, AI reader (137) | 133 | 137 |
+| Marcato, AI reader (61) | 59 | 59 |
+
+Of 14 pages with endings, "play 3 times", D.C. and D.S., all 14 are played in the right order, and 13 of their 14 photo copies (one segno touching the staff is missed; the app then says so).
 
 Accuracy on the test set (rendered with Verovio in four music fonts), as the share of notes and rests read with the right pitch and length:
 
@@ -51,8 +87,11 @@ On every piano test image the two staves were paired into the right systems.
 ## Files
 
 - `index.html` – the app UI, drawing, and playback scheduling.
-- `omr.js` – the recognizer. `OMR.recognize(rgbaOrGray, width, height, { clef })` returns staves (clef, key, lines, barlines) and events (`{ type: 'note', pitches, midi, name, beats, start, hand }` or `{ type: 'rest', beats, start, hand }`; `start` is in beats from the beginning, `starts` lists every start when repeats play it again, and `hand` is `'right'`, `'left'` or `null`), `systems` (which staves play together), `tempo` (`{ bpm }` when marked, else `null`) and `playOrder` (bar numbers in playing order). Works in the browser and in Node.
-- `player.js` – Web Audio piano: `PianoPlayer.unlock()` (call inside a tap), `load(midis)`, `playNote(midi, when, seconds)`, `stopAll()`.
+- `marks.js` – hairpins, dynamics letters, signs at the notes, segno and coda, found on the page `omr.js` has read.
+- `order.js` – the order the bars are played in: repeats, endings, D.C. and D.S. (`ScoreOrder.arrange(result)` works from `result.bars`).
+- `expression.js` – how it is played: `ScoreExpression.perform(result, { spb, expression })` returns every key struck with its time, length and loudness, and a clock between beats and seconds.
+- `omr.js` – the recognizer. `OMR.recognize(rgbaOrGray, width, height, { clef })` returns staves (clef, key, lines, barlines) and events (`{ type: 'note', pitches, midi, name, beats, start, hand }` or `{ type: 'rest', beats, start, hand }`; `start` is in beats from the beginning, `starts` lists every start when repeats play it again, and `hand` is `'right'`, `'left'` or `null`), `systems` (which staves play together), `tempo` (`{ bpm }` when marked, else `null`) and `playOrder` (bar numbers in playing order), `bars` (length and what is printed at each) and `marks`. `OMR.combine(page, answer, f)` joins the page's reading with the AI reader's answer. Works in the browser and in Node.
+- `player.js` – Web Audio piano: `PianoPlayer.unlock()` (call inside a tap), `load(midis)`, `playNote(midi, when, seconds, velocity, { damp, db })`, `stopAll()`.
 - `piano-samples.js` – Salamander Grand Piano samples embedded as base64, so playback works offline and inside sandboxed previews.
 - `demo.png`, `demo-piano.png` – the demo scores.
 
@@ -81,7 +120,8 @@ It installs homr into `~/.scorelens/venv`, starts the server on port 8765 at eve
 
 - `server/server.py` – static files plus `POST /api/recognize` (image in, result JSON out), `POST /api/login` (PIN in, key out) and `GET /api/health`; one page at a time.
 - `server/tempo_text.py` – the tempo words and metronome numbers above the first staff, read with RapidOCR (installed with homr; about 0.4 s a page).
-- `server/musicxml_events.py` – homr's MusicXML to the app's result shape: hands, chords, ties, repeats and endings, note positions on the image. Tests: `python3 -m unittest discover music-sheet-player/server/tests`.
+- `server/score_text.py` – the words and numbers that change the playing (rit., D.C. al Fine, "1.2.", 8va and its line), picked from one OCR pass over the page (about 1 s).
+- `server/musicxml_events.py` – homr's MusicXML to the app's result shape: hands, chords, ties, repeats and endings, signs, slurs, dynamics, grace notes, note positions on the image. Tests: `python3 -m unittest discover music-sheet-player/server/tests`.
 
 homr is AGPL-3.0: fine for your own use; offering the server to the public means publishing its source.
 
@@ -89,12 +129,14 @@ homr is AGPL-3.0: fine for your own use; offering the server to the public means
 
 Normalize lighting and binarize; measure staff line thickness and spacing from run lengths; rescale so a staff space is about 20 px; deskew; find five-line staves in vertical strips (trying a few slopes in each, so curved lines of a photographed page are followed), link them across the page and trace each line; erase staff and ledger lines. Noteheads are found at the half-space positions where they can sit (solid cores for filled heads, enclosed holes for hollow ones), then stems, beams, flags, dots and accidentals are attached by measuring ink around each head. The header gives clef, key and time signature; rests are classified by shape. If the bars of a line do not add up, the page is read a second time with a slightly darker threshold (faint stems in a photo) and the reading whose bars add up better is kept. All thresholds are in staff spaces, so the scale of the image does not matter.
 
+A small screenshot (a staff space under about 12 px) is enlarged and sharpened first, because its staff lines are pale grey and its strokes run together. If no staff is found, the staff space is measured again with more of the grey counted as ink. On 12 pages shrunk to a staff space of 9 px, 217 of 254 bars are then read as in the full-size page (125 without this); the AI reader does better on such pictures.
+
 ## Tests
 
 With Node.js 18 or later, from the repository root:
 
 ```sh
-node --test music-sheet-player/tests/omr.test.cjs
+node --test music-sheet-player/tests/*.test.cjs
 ```
 
 Each fixture in `tests/fixtures/` is a score image with its expected `midi:beats` sequence, and `tests/fixtures-piano/` holds piano scores with the notes of each hand; the tests need no packages.
