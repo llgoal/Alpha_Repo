@@ -12,7 +12,7 @@ python3 -m http.server 8787
 
 Then open <http://127.0.0.1:8787/> and press **New score** (a PNG, JPG or PDF; a phone also offers its camera), drag an image in, paste a screenshot, or try one of the two examples. `mobile.html` redirects to the same page.
 
-Once a score is open, the bar at the bottom plays, pauses and stops it. The button on its left shows the tempo and the hands, and opens the settings: tempo, hands, expression and clef. **New score**, now at the top, opens the next picture.
+Once a score is open, the bar at the bottom plays, pauses and stops it. The button on its left shows the tempo and its name (the word printed on the score, or the usual name of the speed once you change it), says when only one hand plays or expression is off, and opens the settings: tempo, hands, expression and clef. **New score**, now at the top, opens the next picture.
 
 ## What v1 reads
 
