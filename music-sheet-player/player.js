@@ -4,8 +4,10 @@
 (function (global) {
   'use strict';
 
-  const SAMPLES = global.PIANO_SAMPLES || {};
-  const SAMPLE_MIDIS = Object.keys(SAMPLES).map(Number).sort((a, b) => a - b);
+  // Taken from piano-samples.js at the first load(): that file is big and
+  // may arrive after this one.
+  let samples = {}; // midi -> base64 MP3
+  let sampleMidis = [];
 
   let ctx = null;
   let output = null;
@@ -13,8 +15,8 @@
   let active = [];
 
   function nearestSample(midi) {
-    let best = SAMPLE_MIDIS[0];
-    for (const m of SAMPLE_MIDIS) if (Math.abs(m - midi) < Math.abs(best - midi)) best = m;
+    let best = sampleMidis[0];
+    for (const m of sampleMidis) if (Math.abs(m - midi) < Math.abs(best - midi)) best = m;
     return best;
   }
 
@@ -100,11 +102,15 @@
   // Decodes the samples needed for these MIDI notes (awaiting decodes that
   // are already in flight too).
   async function load(midis) {
-    if (!SAMPLE_MIDIS.length) throw new Error('Piano samples are missing.');
+    if (!sampleMidis.length) {
+      samples = global.PIANO_SAMPLES || {};
+      sampleMidis = Object.keys(samples).map(Number).sort((a, b) => a - b);
+    }
+    if (!sampleMidis.length) throw new Error('Piano samples are missing.');
     const wanted = [...new Set(midis.map(nearestSample))];
     await Promise.all(wanted.map(m => {
       if (buffers.has(m)) return buffers.get(m);
-      const p = decode(base64ToArrayBuffer(SAMPLES[m])).then(buf => { buffers.set(m, buf); return buf; },
+      const p = decode(base64ToArrayBuffer(samples[m])).then(buf => { buffers.set(m, buf); return buf; },
         err => { buffers.delete(m); throw err; }); // try again next time
       buffers.set(m, p);
       return p;
