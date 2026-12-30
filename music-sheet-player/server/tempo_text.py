@@ -133,18 +133,34 @@ def text_area_bottom(gray):
     # still far longer than any letter).
     lines = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(20, w // 25), 1)))
     lines = cv2.dilate(lines, cv2.getStructuringElement(cv2.MORPH_RECT, (w // 50 + 1, 3)))
-    n, _, stats, _ = cv2.connectedComponentsWithStats(lines)
-    tops = [stats[i] for i in range(1, n) if stats[i][cv2.CC_STAT_WIDTH] > 0.3 * w]
+    n, label, stats, _ = cv2.connectedComponentsWithStats(lines)
+    wide = [i for i in range(1, n) if stats[i][cv2.CC_STAT_WIDTH] > 0.3 * w]
+    tops = [stats[i] for i in wide]
     if not tops:
         return None
     # A line under a title or a name stands alone; a staff line is followed
-    # by others evenly spaced (or, slanted, has run together with them).
+    # by others evenly spaced (or, slanted, has run together with them). The
+    # edge of the paper slants too, with nothing below it.
     reach = 0.06 * max(h, w)
     ys = sorted({int(s[cv2.CC_STAT_TOP]) for s in tops})
 
-    def in_staff(s):
+    def edge(i):
+        s = stats[i]
+        x0, y0 = int(s[cv2.CC_STAT_LEFT]), int(s[cv2.CC_STAT_TOP])
+        y1 = int(y0 + s[cv2.CC_STAT_HEIGHT] + reach)
+        alone = seen = 0
+        for x in np.linspace(x0, x0 + s[cv2.CC_STAT_WIDTH] - 1, 40).astype(int):
+            own = np.flatnonzero(label[y0:y1, x] == i)
+            if len(own):
+                strokes = np.diff((ink[y0 + own[0]:y0 + own[0] + int(reach), x] > 0).astype(int), prepend=0)
+                seen += 1
+                alone += np.count_nonzero(strokes == 1) < 3
+        return alone > 0.6 * seen
+
+    def in_staff(i):
+        s = stats[i]
         if s[cv2.CC_STAT_HEIGHT] > 0.01 * h:
-            return True
+            return not edge(i)
         y, gaps = int(s[cv2.CC_STAT_TOP]), []
         for below in ys:
             if below - y > 3 and len(gaps) < 2:
@@ -152,7 +168,7 @@ def text_area_bottom(gray):
                 y = below
         return len(gaps) == 2 and sum(gaps) < reach and max(gaps) <= 2.3 * min(gaps)
 
-    tops = [s for s in tops if in_staff(s)] or tops
+    tops = [stats[i] for i in wide if in_staff(i)] or tops
     first = min(tops, key=lambda s: s[cv2.CC_STAT_TOP])
     return int(first[cv2.CC_STAT_TOP] + first[cv2.CC_STAT_HEIGHT])
 

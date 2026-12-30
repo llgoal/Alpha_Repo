@@ -134,6 +134,7 @@ It installs homr into `~/.scorelens/venv`, starts the server on port 8765 at eve
 - `server/server.py` – static files plus `POST /api/recognize` (image in, result JSON out, one answer for each page on it; spaces go out while it works, or a phone gives up after a minute), `POST /api/login` (PIN in, key out) and `GET /api/health`; one picture at a time.
 - `server/pages.py` – finds the pages on a picture: the empty fold between two pages side by side, also when it leans, and the largest gap between two systems of a long picture.
 - `server/page_reader.py` – runs `omr.js` on a picture in a process of its own, with [mini-racer](https://github.com/bpcreech/PyMiniRacer).
+- `server/light.py` – evens out the light of a photo that is dark on one side before `omr.js` looks for the staves. An evenly lit page is not touched.
 - `server/tempo_text.py` – the tempo words and metronome numbers above the first staff, read with RapidOCR (installed with homr; about 0.4 s a page).
 - `server/score_text.py` – the words and numbers that change the playing (rit., D.C. al Fine, "1.2.", 8va and its line), picked from one OCR pass over the page (about 1 s).
 - `server/musicxml_events.py` – homr's MusicXML to the app's result shape: hands, chords, ties, repeats and endings, signs, slurs, dynamics, grace notes, note positions on the image. Tests: `python3 -m unittest discover music-sheet-player/server/tests`.

@@ -443,7 +443,9 @@
       // whole pixels, unevenly spaced: the staves found give the space better
       // than single gaps do.
       const pale = binarize(gray, w, h, lean + 0.3);
-      const m = staffMetrics(pale, w, h);
+      let m = staffMetrics(pale, w, h);
+      // (In a dark corner the grain of the paper counts as ink then.)
+      if (Math.abs(m.space - metrics.space) > 0.25 * metrics.space) m = metrics;
       staves = findStaves(pale, w, h, m.space, Math.max(1, m.thickness));
       if (staves.length) {
         const spaces = staves.map(st => (st.lines[4] - st.lines[0]) / 4).sort((a, b) => a - b);
@@ -922,7 +924,14 @@
       delete staff.guides;
       staff.space = D;
     }
-    return staves.filter(st => st.right - st.left > 6 * D);
+    // The ledger lines of a run of high or low notes look like a short staff
+    // that goes on where a real one ends. Real staves keep more distance.
+    const ledgers = st => staves.some(o => {
+      if (st.right - st.left > 0.6 * (o.right - o.left) || st.left < o.left - 2 * D || st.right > o.right + 2 * D) return false;
+      const x = Math.round((st.left + st.right) / 2);
+      return Math.max(st.lineY[0][x], o.lineY[0][x]) - Math.min(st.lineY[4][x], o.lineY[4][x]) < 2 * D;
+    });
+    return staves.filter(st => st.right - st.left > 6 * D && !ledgers(st));
   }
 
 
@@ -2674,6 +2683,21 @@
         if (joined[i] || (i > 0 && joined[i - 1]) || (i + 2 < n && joined[i + 1])) continue;
         if (described[i].clef === 'treble' && described[i + 1].clef === 'bass' && gapOf(i) > 0 && gapOf(i) <= 1.25 * maxGap) joined[i] = true;
       }
+      // On a page of pairs, an even number of staves left over in a row are
+      // pairs as well, whatever their clefs were read as: the two of a pair
+      // stand closer together than two systems do.
+      for (let i = 0; i < n; i++) {
+        let end = i;
+        while (end < n && !joined[end] && !(end > 0 && joined[end - 1])) end++;
+        const pairs = [];
+        for (let k = i; k < end; k += 2) pairs.push(k);
+        const apart = [];
+        for (let k = i - 1; k < end; k += 2) if (k >= 0 && k + 1 < n) apart.push(gapOf(k));
+        if (end > i && (end - i) % 2 === 0 && pairGaps.length > 1 && pairs.every(k => gapOf(k) > 0 && gapOf(k) <= 1.25 * maxGap && apart.every(g => g > gapOf(k)))) {
+          for (const k of pairs) joined[k] = true;
+        }
+        i = end;
+      }
     }
     const systems = [];
     for (let i = 0; i < n; i++) {
@@ -3253,6 +3277,53 @@
     return true;
   }
 
+  // Three to a beat: one of the three read as a sixteenth of a triplet or as
+  // a plain eighth is a third of the beat like the two others, if the hand's
+  // bar then lasts just T.
+  function evenTriplets(l, T) {
+    const near = (a, b) => Math.abs(a - b) < 1e-6;
+    l.sort((a, b) => a.off - b.off);
+    for (let i = 0, t = 0; i < l.length; t += inBar(l[i++])) if (!near(l[i].off, t)) return false;
+    const values = l.map(inBar);
+    let t = 0, changed = false;
+    for (let i = 0; i < l.length;) {
+      const three = values.slice(i, i + 3), odd = three.findIndex(v => !near(v, 1 / 3));
+      if (near(t, Math.round(t)) && three.length === 3 && odd >= 0 && (near(three[odd], 1 / 6) || near(three[odd], 1 / 2)) &&
+        three.every((v, k) => k === odd || near(v, 1 / 3))) { values[i + odd] = 1 / 3; changed = true; t += 1; i += 3; }
+      else t += values[i++];
+    }
+    if (!changed || !near(t, T)) return false;
+    t = 0;
+    l.forEach((e, i) => {
+      if (e.written != null) { e.beats += values[i] - e.written; e.written = values[i]; } else e.beats = values[i];
+      e.off = t;
+      t += values[i];
+    });
+    return true;
+  }
+
+  // An overlong bar with two voices in a hand: the other reader counts a
+  // quarter under a half note as a half as well, and all that comes after is
+  // late. What sounds with it ends in time, which leaves a hole of just the
+  // length that is too much, in which nothing begins: the hole goes, and so
+  // does what the short note got too much.
+  function closeHole(hands, T) {
+    const all = hands.flat(), near = (a, b) => Math.abs(a - b) < 1e-6;
+    const ends = e => e.off + inBar(e);
+    const extra = Math.max(...all.map(ends)) - T;
+    if (extra < 1e-6) return false;
+    const at = [...new Set(all.map(e => e.off))].sort((a, b) => a - b).find(t => t > extra - 1e-6 &&
+      all.some(e => near(ends(e), t - extra)) && !all.some(e => e.off > t - extra - 1e-6 && e.off < t - 1e-6));
+    if (at == null) return false;
+    const beats = (e, v) => { if (e.written != null) { e.beats += v - e.written; e.written = v; } else e.beats = v; };
+    for (const e of all) {
+      if (e.off > at - 1e-6) e.off -= extra;
+      else if (near(ends(e), at) && all.some(o => o !== e && o.staff === e.staff && near(o.off, e.off) && ends(o) > at + 1e-6)) beats(e, inBar(e) - extra);
+      if (ends(e) > T + 1e-6) beats(e, T - e.off);
+    }
+    return true;
+  }
+
   // The other reader's own bars, with a misread note value put right where
   // one hand's bar does not add up: one note whose value, halved, doubled,
   // dotted or undotted, makes the bar add up (preferring the value of the
@@ -3282,6 +3353,9 @@
       const hands = new Map();
       for (const e of list) { const k = e.staff; if (!hands.has(k)) hands.set(k, []); hands.get(k).push(e); }
       const end = l => Math.max(...l.map(e => e.off + inBar(e)));
+      const lasts = (ext.bars && timeToBeats(bars[m].time)) || sig;
+      const evened = lasts ? [...hands.values()].filter(l => evenTriplets(l, lasts)).length : 0;
+      if (evened) fixed++;
       const ends = [...hands.values()].map(end);
       if (sig && !ends.every(v => near(v, ends[0]))) {
         const T = ends.some(v => near(v, sig)) ? sig : null;
@@ -3323,8 +3397,11 @@
       }
       // No bar lasts longer than its time signature says: a value was read
       // too long in both hands, or a gap was left between two notes.
-      const T = (ext.bars && timeToBeats(bars[m].time)) || sig;
-      if (T && Math.min(...[...hands.values()].map(end)) > T + 1e-6 && fitBar([...hands.values()], T, [...hands.keys()].map(k => held.get(k)))) fixed++;
+      const late = [...hands.values()].map(end);
+      if (lasts && (evened ? Math.max(...late) : Math.min(...late)) > lasts + 1e-6) {
+        const lines = [...hands.values()];
+        if ((fitBar(lines, lasts, [...hands.keys()].map(k => held.get(k))) || closeHole(lines, lasts)) && !evened) fixed++;
+      }
       bars[m].len = Math.max(...[...hands.values()].map(end));
       for (const e of list) e.bar = m;
       const still = new Map([...held].map(([k, v]) => [k, v - bars[m].len]));

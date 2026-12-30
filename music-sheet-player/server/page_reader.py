@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import light
+
 APP_DIR = Path(__file__).resolve().parent.parent
 FILES = ('marks.js', 'order.js', 'omr.js')
 TIME_LIMIT = 90  # seconds
@@ -43,6 +45,7 @@ def main(img):
     if gray is None:
         print('not a picture', file=sys.stderr)
         return 1
+    gray = light.even(gray)
     h, w = gray.shape
     # Without its default of one thread for everything V8 is twice as fast.
     py_mini_racer.init_mini_racer(flags=())

@@ -95,6 +95,36 @@ test('single-line music is not paired into piano systems', () => {
   for (const e of res.events) { assert.ok(e.start >= prev); prev = e.start; }
 });
 
+// A piano page made of copies of a fixture, one below the other, to paint on.
+function pianoSheet(copies, above) {
+  const img = readPng(path.join(pianoDir, 'twinkle_alberti.png'));
+  const width = img.width, height = above + copies * img.height;
+  const rgba = new Uint8ClampedArray(width * height * 4).fill(255);
+  for (let c = 0; c < copies; c++) rgba.set(img.rgba.subarray(0, width * img.height * 4), (above + c * img.height) * width * 4);
+  const fill = (x0, y0, x1, y1, v) => {
+    for (let y = y0; y < y1; y++) rgba.fill(v, (y * width + x0) * 4, (y * width + x1) * 4);
+    for (let k = 3; k < rgba.length; k += 4) rgba[k] = 255;
+  };
+  return { rgba, width, height, fill };
+}
+
+test('staves that lost their brace and clef in the dark are paired like the others', () => {
+  const img = pianoSheet(2, 0);
+  for (const top of [0, 390]) img.fill(0, top, 150, top + 330, 255);
+  const res = OMR.recognize(img.rgba, img.width, img.height);
+  assert.deepStrictEqual(res.systems.map(s => s.staves), [[0, 1], [2, 3], [4, 5], [6, 7]]);
+});
+
+test('the ledger lines of a run of high notes are no staff', () => {
+  const img = pianoSheet(1, 100);
+  for (let line = 1; line <= 5; line++) for (let i = 0; i < 12; i++) {
+    const x = 300 + i * 25, y = Math.round(160 - line * 13.27);
+    img.fill(x, y, x + 22, y + 2, 0);
+  }
+  const res = OMR.recognize(img.rgba, img.width, img.height);
+  assert.deepStrictEqual(res.systems.map(s => s.staves), [[0, 1], [2, 3]]);
+});
+
 // The AI reader's notes are put on the page's own barlines: a bar it ran
 // short (a dropped note) takes the page's reading, and the hands stay together.
 test('a second reader missing a note keeps the hands together', () => {
