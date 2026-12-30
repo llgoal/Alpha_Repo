@@ -1079,7 +1079,6 @@
       "</section>" +
       syncCardHtml() +
       '<section class="card"><h2>Backup</h2><p class="sub">' + (Sync.connected() ? "A backup code is a copy of the progress you can keep or paste on another device." : "Progress is saved on this device only. Copy the backup code to move it to another device.") + "</p>" +
-        ' +
         '<textarea id="backup"></textarea>' +
         '<div class="row" style="margin-top:8px"><button class="btn ghost" id="export">Show backup code</button>' +
         '<button class="btn ghost" id="import">Load backup code</button></div><p class="sub" id="bMsg"></p></section>' +
