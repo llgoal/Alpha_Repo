@@ -4,7 +4,7 @@ Take a photo of printed sheet music, read the notes, and play them back on a sam
 
 ## Run
 
-The scores are read on a computer of your own (see [The reader](#the-reader)), which also serves the page: open the link it prints and press **New score** (a PNG, JPG or PDF; a phone also offers its camera), drag an image in, paste a screenshot, or try one of the two examples. `mobile.html` redirects to the same page.
+The scores are read on a computer of your own (see [The reader](#the-reader)), which also serves the page: open the link it prints and press **New score** (PNG, JPG or PDF, several at once for a score of several pages; a phone also offers its camera), drag images in, paste a screenshot, or try one of the two examples. `mobile.html` redirects to the same page.
 
 Once a score is open, the bar at the bottom plays, pauses and stops it. The button on its left shows the tempo and its name (the word printed on the score, or the usual name of the speed once you change it), says when only one hand plays or expression is off, and opens the settings: tempo, hands, expression and clef. **New score**, now at the top, opens the next picture.
 
@@ -16,6 +16,7 @@ Once a score is open, the bar at the bottom plays, pauses and stops it. The butt
 - Key signatures, accidentals (sharp, flat, natural) with bar-long carry.
 - Whole, half, quarter, eighth, sixteenth and thirty-second notes, single and double dots, beams and flags.
 - Whole/half/quarter/eighth/sixteenth rests, barlines, simple chords on one stem.
+- Scores of several pages: several photos, a PDF, a photo of an open book or a long screenshot (see [The reader](#the-reader)).
 - Ledger lines above and below the staff, slightly rotated photos, uneven lighting, and phone photos of a book page whose lines bend toward the spine or the edge.
 - Chords with heads stacked in thirds (e.g. G–B–D in the left hand), and chords with a second, whose two heads sit side by side on either side of the stem (e.g. B♭–C, or B♭–C–E).
 - In a phone photo: a piano system whose brace or barline broke up is still paired by its clefs and spacing, and a key-signature flat whose thin stem broke off is still read.
@@ -101,7 +102,15 @@ The page asks for its scripts up to four times when they get lost on the way, an
 - `omr.js`, run in V8, reads the same picture at the same time for what homr does not report: the staves and bar lines, hairpins, segno and coda. If it fails, the notes are still played and the page says what is missing.
 - RapidOCR reads the tempo and the words.
 
-The app joins the three (`OMR.combine`). When the computer does not answer, the app says so and offers to try again. A phone that loses the connection while it waits asks again and gets the finished answer.
+A score of several pages (12 at most) is played as one piece, with repeats and D.C. or D.S. across its pages. It can come as
+
+- several photos chosen at once, put in the order of their file names, because a phone does not pass on the order they were chosen in,
+- a PDF, or
+- one picture: an open book with two pages side by side, or a long screenshot. `pages.py` finds the pages on it. homr itself fails on two pages side by side.
+
+A page without music, such as a cover, is left out and named.
+
+The app joins the three answers of every page, and the pages (`OMR.combinePages`). When the computer does not answer, the app says so and offers to try again. A phone that loses the connection while it waits asks again and gets the finished answer.
 
 homr's own bars, repeats, endings and pickup are kept, with a misread note value put right where one hand's bar doesn't add up (`OMR.repairExternal`). Only when homr's hands drift into different bars of the page (`OMR.externalShifted`) are its notes put back on the staves and barlines `omr.js` found (`OMR.mergeExternal`), bar by bar, so a note or a bar homr drops can't shift one hand against the other. Where its notes line up with those of `omr.js`, they take its (more exact) places; a bar of homr's that doesn't add up takes the reading of `omr.js`, spelled with homr's clef and key.
 
@@ -122,7 +131,8 @@ bash music-sheet-player/server/install-mac.sh
 
 It installs homr into `~/.scorelens/venv`, starts the server on port 8765 at every login, (with `AUTO_UPDATE=1` in front, it also checks GitHub every 10 minutes for new commits of the checked-out branch, fast-forward only, restarting the server when its files changed; log in `~/.scorelens/update.log`), and prints the link to open (with `#key=…`) and an 8-digit PIN (`~/.scorelens/pin`; on first start it takes Frame Studio's PIN when that is installed, so one number opens both). A new phone or computer types the PIN once in the box the app shows; the server then keeps the key in an HttpOnly cookie for 400 days, which Safari does not clear when it clears a site's stored data after 7 days away. Ten wrong PINs from one address lock that address out for 15 minutes. The API refuses requests without the key. On the home network use `http://<mac-name>.local:8765/`. To reach it from anywhere, install Tailscale and run `tailscale funnel --bg 8765` (in the Mac App Store version the command is `/Applications/Tailscale.app/Contents/MacOS/Tailscale`).
 
-- `server/server.py` – static files plus `POST /api/recognize` (image in, result JSON out), `POST /api/login` (PIN in, key out) and `GET /api/health`; one page at a time.
+- `server/server.py` – static files plus `POST /api/recognize` (image in, result JSON out, one answer for each page on it; spaces go out while it works, or a phone gives up after a minute), `POST /api/login` (PIN in, key out) and `GET /api/health`; one picture at a time.
+- `server/pages.py` – finds the pages on a picture: the empty fold between two pages side by side, also when it leans, and the largest gap between two systems of a long picture.
 - `server/page_reader.py` – runs `omr.js` on a picture in a process of its own, with [mini-racer](https://github.com/bpcreech/PyMiniRacer).
 - `server/tempo_text.py` – the tempo words and metronome numbers above the first staff, read with RapidOCR (installed with homr; about 0.4 s a page).
 - `server/score_text.py` – the words and numbers that change the playing (rit., D.C. al Fine, "1.2.", 8va and its line), picked from one OCR pass over the page (about 1 s).

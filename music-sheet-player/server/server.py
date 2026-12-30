@@ -5,7 +5,8 @@
 GET  /                  the app (index.html and its files)
 GET  /api/health        {"ok": true, "engine": "homr"}  (needs the key)
 POST /api/login         {"pin": "12345678"} -> {"ok": true, "key": ...}
-POST /api/recognize     body = the image (PNG/JPEG); returns the result JSON:
+POST /api/recognize     body = a picture (PNG/JPEG) of one or more pages;
+                        returns {"pages": [...]}, one answer for each page:
                         homr's notes, the words (OCR), and "page", what the
                         app's own reader finds (staves, hairpins, segno)
 
@@ -31,7 +32,7 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from http.cookies import SimpleCookie
@@ -40,6 +41,7 @@ from urllib.parse import unquote
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import musicxml_events  # noqa: E402
 import page_reader  # noqa: E402
+import pages  # noqa: E402
 import score_text  # noqa: E402
 import tempo_text  # noqa: E402
 
@@ -49,7 +51,8 @@ MAX_BYTES = 25 * 1024 * 1024
 COOKIE = 'scorelens_key'
 COOKIE_DAYS = 400  # the longest a browser keeps a cookie
 HOMR = shutil.which('homr') or str(Path(sys.executable).parent / 'homr')
-LOCK = threading.Lock()  # one page at a time: homr uses every core
+LOCK = threading.Lock()  # one picture at a time: homr uses every core
+LONGEST = 2200  # pixels on a page's longer side; homr does not need more
 # The last answers by the picture's hash. A phone that loses the connection
 # while it waits (locked, another app opened) asks again and gets it at once.
 ANSWERS = OrderedDict()
@@ -194,11 +197,44 @@ def recognize(data, suffix):
 
 
 def read_score(data, suffix):
+    """Reads every page on the picture, one after the other, top to bottom
+    and left to right. A page that cannot be read (a cover, a page of text)
+    says so in "error"; the others count."""
+    import cv2
+    import numpy as np
+    t0 = time.time()
+    picture = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if picture is None:
+        raise RuntimeError('this is not a picture')
+    found = pages.find_pages(cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY))
+    answers = []
+    for page in found:
+        f = min(1.0, LONGEST / max(page.box[2:]))
+        try:
+            if len(found) == 1 and f == 1:
+                answer = read_one(data, suffix)
+            else:
+                img = page.cut(picture)
+                if f < 1:
+                    img = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+                answer = read_one(cv2.imencode('.png', img)[1].tobytes(), '.png')
+        except Exception as e:  # noqa: BLE001
+            answer = {'error': str(e)[:300]}
+        # box: x, y, width and height on the picture; f: the size it was
+        # read at against that, which the answer's places are in.
+        answer.update(box=page.box, f=f)
+        answers.append(answer)
+    if all('error' in a for a in answers):
+        raise RuntimeError(answers[0]['error'])
+    return {'pages': answers, 'seconds': round(time.time() - t0, 1)}
+
+
+def read_one(data, suffix):
+    """The answer for a picture of one page."""
     global HOMR_RUN
     with tempfile.TemporaryDirectory(prefix='scorelens-') as tmp, ThreadPoolExecutor(1) as pool:
         img = Path(tmp) / ('page' + suffix)
         img.write_bytes(data)
-        t0 = time.time()
         page = pool.submit(read_page, img)  # beside homr, on one core
         if HOMR_RUN is None:
             HOMR_RUN = Homr()
@@ -216,7 +252,6 @@ def read_score(data, suffix):
         result['page'], problem = page.result()
         if problem:
             result['pageProblem'] = problem
-        result['seconds'] = round(time.time() - t0, 1)
         return result
 
 
@@ -258,6 +293,7 @@ class Handler(SimpleHTTPRequestHandler):
     fail_lock = threading.Lock()
     SOURCE_LIMIT = (10, 900)     # 10 wrong PINs per source in 15 minutes
     TOTAL_LIMIT = (100, 3600)    # 100 wrong PINs from everyone in an hour
+    SIGN_OF_LIFE = 8             # seconds, see answer_when_ready
 
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(APP_DIR), **kw)
@@ -387,12 +423,27 @@ class Handler(SimpleHTTPRequestHandler):
         data = self.rfile.read(n)
         ctype = self.headers.get('Content-Type', '')
         suffix = '.png' if 'png' in ctype else '.jpg'
-        try:
-            result = recognize(data, suffix)
-        except Exception as e:  # report, keep serving
-            return self.send_json(500, {'ok': False, 'error': str(e)[:300]})
-        result['ok'] = True
-        return self.send_json(200, result)
+        self.answer_when_ready(lambda: dict(recognize(data, suffix), ok=True))
+
+    def answer_when_ready(self, work):
+        """Several pages take a minute or more, and a phone gives up on a
+        connection that is silent for so long. So the answer begins at once
+        and a space goes out every few seconds; JSON may start with spaces.
+        (Its end is the end of the connection: HTTP/1.0.)"""
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        with ThreadPoolExecutor(1) as pool:
+            job = pool.submit(work)
+            while not wait([job], timeout=self.SIGN_OF_LIFE).done:
+                self.wfile.write(b' ')
+                self.wfile.flush()
+            try:
+                result = job.result()
+            except Exception as e:  # noqa: BLE001  (report, keep serving)
+                result = {'ok': False, 'error': str(e)[:300]}
+            self.wfile.write(json.dumps(result).encode('utf-8'))
 
 
 def warm_up():

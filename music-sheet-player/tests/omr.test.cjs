@@ -199,3 +199,68 @@ for (const [file, space] of [['demo.png', 9], ['demo-piano.png', 9]]) {
     assert.ok(Math.abs(got.length - want.length) <= 0.05 * want.length && alike >= 0.95 * want.length, `${alike} of ${want.length} notes and rests alike, ${got.length} read`);
   });
 }
+
+// ---------- several pages ----------
+
+// What the server gives for a page of one staff in 3/4: notes as [midi,
+// beats] bar by bar, x from left to right, on a staff at y = 100.
+function pageAnswer(bars, more = {}) {
+  const events = [];
+  let start = 0;
+  bars.forEach((notes, m) => {
+    let off = 0;
+    notes.forEach(([midi, beats, extra], i) => {
+      const x = 100 + m * 200 + i * 40;
+      events.push(Object.assign({ type: 'note', beats, staff: 0, measure: m, off, start: start + off, starts: [start + off], x, y: 100, pitches: [{ midi, name: OMR.noteName(midi), x, y: 100 }], midi, name: OMR.noteName(midi), hand: null }, extra));
+      off += beats;
+    });
+    start += off;
+  });
+  return Object.assign({
+    staves: [{ index: 0, clef: 'treble', key: { type: null, count: 0 }, time: null, hand: null, bars: [] }], systems: [{ staves: [0] }], events,
+    bars: bars.map(notes => ({ len: notes.reduce((a, n) => a + n[1], 0), time: null, startRepeat: false, endRepeat: false })), words: [], dynamics: [], tempo: null, warnings: []
+  }, more);
+}
+const pageOf = (width = 1000) => {
+  const lines = [80, 90, 100, 110, 120].map(y => [y, y]);
+  return { width, height: 400, scale: 1, skew: 0, space: 10, staves: [{ index: 0, left: 50, right: 900, lines, clef: 'treble', key: { type: null, count: 0 }, bars: [], hand: null }], systems: [{ staves: [0] }], events: [], marks: [], warnings: [] };
+};
+const bar = (...midis) => midis.map(m => [m, 1]);
+
+test('pages: one piece, one below the other, bars counted on', () => {
+  const one = pageAnswer([bar(60, 62, 64), bar(65, 67, 69)], { tempo: { bpm: 120, text: 'Allegro' }, dynamics: [{ text: 'p', measure: 0, off: 0, x: 100, y: 130 }] });
+  one.staves[0].time = '3/4';
+  for (const b of one.bars) b.time = '3/4';
+  const two = pageAnswer([bar(71, 72, 74)], { tempo: { bpm: 60 }, dynamics: [{ text: 'f', measure: 0, off: 1, x: 140, y: 130 }] });
+  // The second page was read at twice the size it is shown at.
+  const res = OMR.combinePages([{ local: OMR.unpack(pageOf(), 1), srv: one, f: 1, y: 0 }, { local: OMR.unpack(pageOf(), 2), srv: two, f: 2, y: 400 }]);
+  assert.deepStrictEqual(res.events.map(e => [e.start, e.midi, e.bar, e.staff]), [[0, 60, 0, 0], [1, 62, 0, 0], [2, 64, 0, 0], [3, 65, 1, 0], [4, 67, 1, 0], [5, 69, 1, 0], [6, 71, 2, 1], [7, 72, 2, 1], [8, 74, 2, 1]]);
+  assert.strictEqual(res.totalBeats, 9);
+  assert.strictEqual(res.tempo.bpm, 120);
+  assert.deepStrictEqual([res.staves.length, res.systems], [2, [{ staves: [0] }, { staves: [1] }]]);
+  assert.deepStrictEqual([res.staves[1].lines[0], res.staves[1].right, res.staves[1].time], [[440, 440], 450, '3/4']);
+  assert.deepStrictEqual([res.events[6].x, res.events[6].y, res.events[6].pitches[0].y], [50, 450, 450]);
+  assert.deepStrictEqual(res.dynamics.map(d => [d.text, d.bar]), [['p', 0], ['f', 2]]);
+});
+
+test('pages: repeats and D.C. al Fine go across', () => {
+  const one = pageAnswer([bar(60, 60, 60), bar(62, 62, 62)], { words: [{ type: 'fine', text: 'Fine', x0: 440, x1: 480, y0: 130, y1: 140 }] });
+  one.bars[1].startRepeat = true;
+  const two = pageAnswer([bar(64, 64, 64), bar(65, 65, 65)], { words: [{ type: 'jump', to: 'start', al: 'fine', text: 'D.C. al Fine', x0: 400, x1: 480, y0: 130, y1: 140 }] });
+  two.bars[0].endRepeat = true;
+  const res = OMR.combinePages([one, two].map((srv, i) => ({ local: OMR.unpack(pageOf(), 1), srv, f: 1, y: 400 * i })));
+  assert.deepStrictEqual(res.playOrder, [1, 2, 3, 2, 3, 4, 1, 2]);
+  assert.deepStrictEqual(res.warnings, []);
+});
+
+test('pages: a note tied to the next page is struck once', () => {
+  const pages = (first, second) => [first, second].map((srv, i) => ({ local: OMR.unpack(pageOf(), 1), srv, f: 1, y: 400 * i }));
+  const notes = res => res.events.map(e => [e.start, e.midi, e.beats]);
+  const one = () => pageAnswer([[[60, 1], [62, 2, { slurStart: true }]]]);
+  const tied = OMR.combinePages(pages(one(), pageAnswer([[[62, 2, { slurStop: true }], [64, 1]]])));
+  assert.deepStrictEqual(notes(tied), [[0, 60, 1], [1, 62, 4], [5, 64, 1]]);
+  assert.strictEqual(tied.totalBeats, 6);
+  // Another note at the end of the curve: a slur.
+  const slur = OMR.combinePages(pages(one(), pageAnswer([[[64, 2, { slurStop: true }], [64, 1]]])));
+  assert.strictEqual(slur.events.length, 4);
+});

@@ -36,7 +36,7 @@ class ServerKey(unittest.TestCase):
         c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
         c.request(method, path, body=body, headers=headers or {})
         r = c.getresponse()
-        r.read()
+        r.body = r.read()
         c.close()
         return r
 
@@ -87,6 +87,51 @@ class ServerKey(unittest.TestCase):
         finally:
             server.read_score = read
             server.ANSWERS.clear()
+
+    def test_a_long_reading_shows_signs_of_life(self):
+        # A phone gives up on a connection that is silent for a minute.
+        def slow(data, suffix):
+            server.time.sleep(0.35)
+            if data == b'bad':
+                raise RuntimeError('no music')
+            return {'pages': [1, 2]}
+        read, server.read_score = server.read_score, slow
+        life, server.Handler.SIGN_OF_LIFE = server.Handler.SIGN_OF_LIFE, 0.1
+        try:
+            ask = lambda body: self.get('/api/recognize', {'X-ScoreLens-Key': KEY, 'Content-Type': 'image/jpeg'}, 'POST', body).body
+            body = ask(b'good')
+            self.assertTrue(body.startswith(b'  '), body)
+            self.assertEqual(json.loads(body), {'ok': True, 'pages': [1, 2]})
+            self.assertEqual(json.loads(ask(b'bad')), {'ok': False, 'error': 'no music'})
+        finally:
+            server.read_score, server.Handler.SIGN_OF_LIFE = read, life
+            server.ANSWERS.clear()
+
+    def test_every_page_of_a_picture_is_read(self):
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            self.skipTest('OpenCV is not installed')
+        picture = np.full((1000, 3000, 3), 255, np.uint8)
+        find, one = server.pages.find_pages, server.read_one
+        sizes = []
+
+        def read(data, suffix):
+            sizes.append(cv2.imdecode(np.frombuffer(data, np.uint8), 0).shape)
+            if len(sizes) == 1:
+                raise RuntimeError('no staves')
+            return {'events': []}
+        server.pages.find_pages = lambda gray: [server.pages.Page(0, 0, 400, 1000), server.pages.Page(400, 0, 3000, 1000)]
+        server.read_one = read
+        try:
+            answer = server.read_score(cv2.imencode('.png', picture)[1].tobytes(), '.png')
+        finally:
+            server.pages.find_pages, server.read_one = find, one
+        self.assertEqual(sizes, [(1000, 400), (846, 2200)])
+        self.assertEqual(answer['pages'][0], {'error': 'no staves', 'box': [0, 0, 400, 1000], 'f': 1.0})
+        self.assertEqual(answer['pages'][1]['box'], [400, 0, 2600, 1000])
+        self.assertAlmostEqual(answer['pages'][1]['f'], 2200 / 2600)
 
     def test_without_the_page_reader_the_app_is_told(self):
         read = server.page_reader.read_page

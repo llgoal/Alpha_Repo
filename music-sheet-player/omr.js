@@ -3360,6 +3360,16 @@
     return res;
   }
 
+  // Where a staff is, in the coordinates toImage gives.
+  function staffInPicture(s, toImage) {
+    return {
+      left: toImage(s.left, s.lines[0][0]).x, right: toImage(s.right, s.lines[0][1]).x,
+      headerEnd: s.headerEnd ? toImage(s.headerEnd, s.lines[2][0]).x : undefined,
+      bars: (s.bars || []).map(x => toImage(x, s.lines[2][0]).x),
+      lines: s.lines.map(([yl, yr]) => [toImage(s.left, yl).y, toImage(s.right, yr).y])
+    };
+  }
+
   // The other reader's result in its own timing, drawn over the staves found
   // here. Everything is put in image coordinates; each note goes to the
   // nearest staff of its hand.
@@ -3376,18 +3386,11 @@
       const handOfClef = {};
       for (const t of srv.staves || []) if (t.hand && t.clef) handOfClef[t.clef] = handOfClef[t.clef] && handOfClef[t.clef] !== t.hand ? 'both' : t.hand;
       res.staves = local.staves.map(s => {
-        const a = local.toImage(s.left, s.lines[0][0]), b = local.toImage(s.right, s.lines[0][1]);
         const guess = handOfClef[s.clef];
         const hand = s.hand || (guess === 'right' || guess === 'left' ? guess : null);
         // Clef, key and time as the AI reader read them.
         const es = (srv.staves || []).find(t => hand && t.hand === hand) || ((srv.staves || []).length === 1 ? srv.staves[0] : null);
-        return Object.assign({}, s, es ? { clef: es.clef || s.clef, key: es.key || s.key, time: es.time || s.time } : {}, {
-          hand,
-          left: a.x, right: b.x,
-          headerEnd: s.headerEnd ? local.toImage(s.headerEnd, s.lines[2][0]).x : undefined,
-          bars: (s.bars || []).map(x => local.toImage(x, s.lines[2][0]).x),
-          lines: s.lines.map(([yl, yr]) => [local.toImage(s.left, yl).y, local.toImage(s.right, yr).y])
-        });
+        return Object.assign({}, s, es ? { clef: es.clef || s.clef, key: es.key || s.key, time: es.time || s.time } : {}, { hand }, staffInPicture(s, local.toImage));
       });
       // Neighbouring unpaired staves that now read right hand over left
       // hand are one piano system.
@@ -3430,9 +3433,10 @@
     });
   }
 
-  // The reading of both together: its notes, with what this page's reading
-  // knows better. f: the size of the picture it read against this page.
-  function combine(local, answer, f = 1) {
+  // The notes of both readings of one page: the other reader's, with what
+  // this page's reading knows better. f: the size of the picture it read
+  // against this page. The marks are still to be added.
+  function combineNotes(local, answer, f) {
     const srv = scalePositions(answer, f);
     // Usually its own bars, repeats and endings are right and are kept
     // (with misread note values put right). When its hands drift into
@@ -3442,8 +3446,103 @@
     const own = merged ? null : repairExternal(srv);
     const res = merged || placeExternal(local, own);
     res.fixedBars = merged ? merged.filledBars : own.fixedValues;
+    return { res, srv };
+  }
+
+  // The reading of both together.
+  function combine(local, answer, f = 1) {
+    const { res, srv } = combineNotes(local, answer, f);
     addMarks(res, local, srv);
     return res;
+  }
+
+  // Several pages as one piece: [{ local, srv, f, y }], y being where the
+  // page begins in the picture that shows them one below another. The result
+  // is in the coordinates of that picture.
+  function combinePages(pages) {
+    if (pages.length === 1 && !pages[0].y) return combine(pages[0].local, pages[0].srv, pages[0].f);
+    const all = { staves: [], systems: [], events: [], bars: [], warnings: [], fixedBars: 0, scale: 1, toImage: (x, y) => ({ x, y }) };
+    const marks = [], words = [], dynamics = [], spaces = [];
+    let time = null; // the time signature stands on the first page only
+    pages.forEach(({ local, srv: answer, f, y }, k) => {
+      const { res, srv } = combineNotes(local, withTime(answer, time), f);
+      time = (srv.bars && srv.bars.length && srv.bars[srv.bars.length - 1].time) || time;
+      const place = (x0, y0) => { const p = res.toImage(x0, y0); return { x: p.x, y: p.y + y }; };
+      const moved = o => (o.x == null || o.y == null ? {} : place(o.x, o.y));
+      const onPage = local.toImage ? (x0, y0) => { const p = local.toImage(x0, y0); return { x: p.x, y: p.y + y }; } : null;
+      const staff = all.staves.length, system = all.systems.length, bar = all.bars.length;
+      const volta = Math.max(0, ...all.bars.map(b => b.volta || 0));
+      if (!k) Object.assign(all, { engine: res.engine, tempo: res.tempo, barLength: res.barLength, pickup: res.pickup });
+      const first = all.events.length;
+      for (const s of res.staves) all.staves.push(Object.assign({}, s, { index: all.staves.length }, s.system != null ? { system: s.system + system } : {}, s.lines ? staffInPicture(s, place) : {}));
+      for (const sy of res.systems) all.systems.push(Object.assign({}, sy, { staves: sy.staves.map(i => i + staff) }));
+      for (const e of res.events) all.events.push(Object.assign({}, e, moved(e), { staff: e.staff + staff, bar: e.bar + bar, measure: e.bar + bar }, e.pitches ? { pitches: e.pitches.map(p => Object.assign({}, p, moved(p))) } : {}));
+      for (const b of res.bars) all.bars.push(Object.assign({}, b, b.volta ? { volta: b.volta + volta } : {}));
+      if (k) holdOver(all, first, bar);
+      all.fixedBars += res.fixedBars || 0;
+      all.warnings.push(...(res.warnings || []).filter(w => !all.warnings.includes(w)));
+      spaces.push(res.space / res.scale);
+      all.space = spaces[k];
+      // The marks, to be put on the whole piece: a sign on one page can be
+      // meant for a word on another ("D.C. al Fine").
+      const box = (m, to) => { const a = to(m.x0, m.y0), b = to(m.x1, m.y1); return Object.assign({}, m, { x0: a.x, y0: a.y, x1: b.x, y1: b.y }); };
+      const found = onPage ? (local.marks || []).map(m => Object.assign(box(m, onPage), m.x != null ? onPage(m.x, m.y) : {}, m.open ? { open: m.open / (local.scale || 1) } : {}, m.staff != null ? { staff: m.staff + staff } : {})) : [];
+      marks.push(...found);
+      const inPicture = (x0, y0) => ({ x: x0, y: y0 + y });
+      words.push(...(srv.words || []).map(w => box(w, inPicture)));
+      const letters = (srv.dynamics || []).map(d => Object.assign({}, d, d.y != null ? { y: d.y + y } : {}));
+      // On the page's own bars the other reader's letters go by place.
+      if (res.fromImage) marks.push(...looseLetters(all, letters, found));
+      else dynamics.push(...letters.map(d => Object.assign(d, { measure: d.measure + bar })));
+    });
+    spaces.sort((a, b) => a - b);
+    all.space = spaces[spaces.length >> 1];
+    all.measures = all.bars.length;
+    addMarks(all, { toImage: all.toImage, scale: 1, marks }, { words, dynamics });
+    return all;
+  }
+
+  // A page that shows no time signature goes on in the one before.
+  function withTime(srv, time) {
+    if (!time) return srv;
+    const own = (srv.staves || []).some(s => s.time);
+    return Object.assign({}, srv, {
+      staves: (srv.staves || []).map(s => (own ? s : Object.assign({}, s, { time }))),
+      bars: srv.bars && srv.bars.map(b => (b.time ? b : Object.assign({}, b, { time })))
+    });
+  }
+
+  // A tie from the last note of a page to the first of the next (whose
+  // events begin at all.events[first], its bars at bar): one long note. The
+  // other reader takes a tie for a slur, and tells them apart by the same
+  // notes at both ends, which it sees on one page only.
+  function holdOver(all, first, bar) {
+    const notes = e => e.pitches.map(p => p.midi).sort((a, b) => a - b).join();
+    const ends = all.events.slice(0, first).filter(e => e.bar === bar - 1 && e.type === 'note' && e.slurStart && e.off + inBar(e) > all.bars[bar - 1].len - 1e-6);
+    const held = e => e.bar === bar && e.off < 1e-6 && e.type === 'note' && e.slurStop && ends.find(o => o.hand === e.hand && notes(o) === notes(e));
+    all.events = all.events.filter(e => {
+      const from = held(e);
+      if (!from) return true;
+      from.written = inBar(from);
+      from.beats += e.beats;
+      from.slurStart = e.slurStart;
+      const after = (e.art || []).filter(a => a === 'fermata' || a === 'breath');
+      if (after.length) from.art = (from.art || []).concat(after);
+      return false;
+    });
+  }
+
+  // The other reader's letters (p, f) that were not found here as well, as
+  // marks. letters: those found here. All in the coordinates of res.staves.
+  function looseLetters(res, dynamics, letters) {
+    const D = res.space || 20, out = [];
+    for (const d of dynamics) {
+      if (d.x == null) continue;
+      const sys = Order.systemAt(res, d.x, d.y);
+      const twin = letters.some(m => m.kind === 'dynamic' && Math.abs(m.x - d.x) < 5 * D && (Order.systemAt(res, m.x, m.y) || {}).system === (sys || {}).system);
+      if (!twin) out.push({ kind: 'dynamic', text: d.text, x: d.x, y: d.y, x0: d.x, x1: d.x, y0: d.y, y1: d.y, both: true, unplaced: true });
+    }
+    return out;
   }
 
   // "8va" and its dashed line: the notes under it sound an octave higher
@@ -3512,18 +3611,14 @@
     res.marks = letters.concat(rest, shown.map(w => Object.assign({}, w, { kind: 'order' })));
     if (same) {
       // On this page's own bars the other reader's letters go by place.
-      for (const d of srv.dynamics || []) {
-        if (d.x == null) continue;
-        const p = local.fromImage(d.x, d.y), sys = Order.systemAt(res, p.x, p.y);
-        const twin = letters.some(m => m.kind === 'dynamic' && Math.abs(m.x - p.x) < 5 * D && (Order.systemAt(res, m.x, m.y) || {}).system === (sys || {}).system);
-        if (!twin) res.marks.push({ kind: 'dynamic', text: d.text, x: p.x, y: p.y, x0: p.x, x1: p.x, y0: p.y, y1: p.y, both: true, unplaced: true });
-      }
+      const placed = (srv.dynamics || []).filter(d => d.x != null).map(d => Object.assign({}, d, local.fromImage(d.x, d.y)));
+      res.marks.push(...looseLetters(res, placed, letters));
       delete res.dynamics;
     } else res.dynamics = (srv.dynamics || []).map(d => Object.assign({}, d, { bar: d.measure }));
     res.warnings = (res.warnings || []).concat(res.orderProblems || []);
   }
 
-  const api = { recognize, rgbaToGray, noteName, pack, unpack, combine, mergeExternal, repairExternal, externalShifted, timeToBeats, pickTempo };
+  const api = { recognize, rgbaToGray, noteName, pack, unpack, combine, combinePages, mergeExternal, repairExternal, externalShifted, timeToBeats, pickTempo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.OMR = api;
 })(typeof window !== 'undefined' ? window : this);
