@@ -19,10 +19,31 @@ After a wrong answer the app shows the answer and a strategy hint, and the child
 right answer before moving on. The missed fact comes back a few questions later.
 Correct answers slower than 6 seconds count as right but do not move the fact up.
 
-Progress is stored in `localStorage` on the device. Settings has a backup code to move it
-to another device.
+In Practice and Speed Round, facts that are often answered wrong (the "trickiest facts")
+come up much more often, and Practice has a "Practice my trickiest facts" round.
+A fact moves up at most one box per due date, so a long practice session cannot mark it
+mastered in one day.
 
-## Running
-Open `index.html` in a browser, or serve the folder with any static server:
+Number buttons react on touch-down and the page turns off double-tap zoom, so typing 22 or
+33 on a phone is two quick taps, not a zoom.
 
-    cd times-tables && python3 -m http.server 8000
+## Progress and sync
+Progress is stored in `localStorage` on the device and, once the device is connected, in a
+secret GitHub Gist (`times-tables-progress.json`) on Leon's account. There is no server: the
+page talks to the GitHub API directly. Every answer is sent a few seconds later; a device
+that is offline keeps its progress and sends it when it is back. Each sync reads the gist,
+merges (the latest answer to each fact wins, day counts and stars keep the larger number, a
+reset wins over older data) and writes it back, so two devices never overwrite each other.
+GitHub keeps every revision of the gist, which doubles as a history and backup.
+A cloud icon in the top bar shows the sync state.
+
+### Setup
+1. Make a fine-grained token at https://github.com/settings/personal-access-tokens/new :
+   Account permissions, Gists: Read and write. Nothing else is needed.
+2. On the device that has the current progress, open Settings, paste the token, Connect.
+   The app finds or creates the gist and uploads the progress.
+3. Settings then shows a sync link. Open it once on every other device. If a device already
+   has progress, the app asks: combine both, use the progress on GitHub, or keep this device's.
+
+The token is kept in the browser's storage on each device; treat the sync link like a
+password.
