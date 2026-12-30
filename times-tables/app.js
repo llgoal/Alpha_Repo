@@ -23,12 +23,15 @@
   const titleEl = document.getElementById("title");
   const starEl = document.getElementById("starCount");
   document.getElementById("homeBtn").addEventListener("click", () => goHome());
+  document.getElementById("syncDot").addEventListener("click", () => showSettings());
 
   /* ---------- storage ---------- */
 
   function defaultState() {
     return {
       settings: { name: "Brandon", maxFactor: 12, sound: true, voice: false },
+      settingsT: 0,
+      resetAt: 0,
       facts: {},
       days: {},
       stars: 0,
@@ -47,7 +50,8 @@
     }
   }
 
-  // Accept only well-formed values, so a pasted backup code cannot inject markup.
+  // Accept only well-formed values, so a pasted backup code or a server reply
+  // cannot inject markup. Same rules as sanitize() in server/server.py.
   function sanitize(data) {
     const base = defaultState();
     if (!data || typeof data !== "object") return base;
@@ -58,10 +62,18 @@
     base.settings.maxFactor = s.maxFactor === 10 ? 10 : 12;
     base.settings.sound = s.sound !== false;
     base.settings.voice = s.voice === true;
+    base.settingsT = num(data.settingsT, 0, 1e14, 0);
+    base.resetAt = num(data.resetAt, 0, 1e14, 0);
     Object.keys(data.facts || {}).forEach((k) => {
       const f = data.facts[k];
       if (!/^\d{1,2}x\d{1,2}$/.test(k) || !f || !date(f.due)) return;
-      base.facts[k] = { box: num(f.box, 0, 5, 0), due: f.due, right: num(f.right, 0, 1e7, 0), wrong: num(f.wrong, 0, 1e7, 0) };
+      base.facts[k] = {
+        box: num(f.box, 0, 5, 0),
+        due: f.due,
+        right: num(f.right, 0, 1e7, 0),
+        wrong: num(f.wrong, 0, 1e7, 0),
+        t: num(f.t, 0, 1e14, 0),
+      };
     });
     Object.keys(data.days || {}).forEach((k) => {
       const d = data.days[k];
@@ -74,6 +86,44 @@
     return base;
   }
 
+  // Combine two progress states. Same rules as merge() in server/server.py:
+  // a newer reset wins, each fact keeps its most recently answered copy, days,
+  // stars and best speed keep the larger numbers, settings the newest.
+  function merge(a, b) {
+    if (a.resetAt !== b.resetAt) {
+      let newer = a.resetAt > b.resetAt ? a : b;
+      let older = newer === a ? b : a;
+      const kept = {};
+      Object.keys(older.facts).forEach((k) => { if (older.facts[k].t > newer.resetAt) kept[k] = older.facts[k]; });
+      older = Object.assign({}, older, { facts: kept, days: {}, stars: 0, bestSpeed: 0, settingsT: 0 });
+      a = newer;
+      b = older;
+    }
+    const facts = Object.assign({}, a.facts);
+    Object.keys(b.facts).forEach((k) => {
+      const f = b.facts[k];
+      const g = facts[k];
+      if (!g || f.t > g.t || (f.t === g.t && f.right + f.wrong > g.right + g.wrong)) facts[k] = f;
+    });
+    const days = Object.assign({}, a.days);
+    Object.keys(b.days).forEach((k) => {
+      const d = b.days[k];
+      const e = days[k] || { answered: 0, correct: 0 };
+      days[k] = { answered: Math.max(d.answered, e.answered), correct: Math.max(d.correct, e.correct) };
+    });
+    const newer = b.settingsT > a.settingsT ? b : a;
+    return {
+      settings: Object.assign({}, newer.settings),
+      settingsT: newer.settingsT,
+      lastTables: newer.lastTables.slice(),
+      resetAt: a.resetAt,
+      facts: facts,
+      days: days,
+      stars: Math.max(a.stars, b.stars),
+      bestSpeed: Math.max(a.bestSpeed, b.bestSpeed),
+    };
+  }
+
   let state = load();
 
   function save() {
@@ -82,8 +132,180 @@
     } catch (e) {
       /* storage full or blocked: keep going in memory */
     }
-    starEl.textContent = "⭐ " + state.stars;
+    starEl.textContent = "\u2B50 " + state.stars;
+    Sync.changed();
   }
+
+  // Call after changing settings or the chosen tables, so the newest wins on other devices.
+  function touchSettings() {
+    state.settingsT = Date.now();
+    save();
+  }
+
+  /* ---------- sync with the server on the Mac mini ---------- */
+
+  const Sync = (function () {
+    const CONF_KEY = "timesTables.sync";
+    let conf = null;
+    let timer = null;
+    let busy = false;
+    let dirty = false;
+    let edits = 0;
+    let status = "off"; // off | syncing | ok | offline | error | choose
+    let lastOk = 0;
+    let pendingChoice = null;
+
+    try { conf = JSON.parse(localStorage.getItem(CONF_KEY) || "null"); } catch (e) { conf = null; }
+
+    // A sync link looks like  index.html#sync=<server url>&key=<key>
+    function readLink() {
+      const params = new URLSearchParams(location.hash.slice(1));
+      if (!params.get("sync") || !params.get("key")) return false;
+      const url = params.get("sync").replace(/\/+$/, "");
+      history.replaceState(null, "", location.pathname + location.search);
+      if (!/^https?:\/\/[^\s/]+$/.test(url)) return false;
+      if (conf && conf.url === url && conf.key === params.get("key")) return false;
+      conf = { url: url, key: params.get("key"), first: true };
+      localStorage.setItem(CONF_KEY, JSON.stringify(conf));
+      return true;
+    }
+    readLink();
+
+    function setStatus(s) {
+      status = s;
+      const el = document.getElementById("syncDot");
+      if (el) {
+        const map = { off: "", syncing: "\u21BB", ok: "\u2601\uFE0F", offline: "\u26A0\uFE0F", error: "\u26A0\uFE0F", choose: "\u2753" };
+        el.textContent = map[s] || "";
+        el.title = describe();
+      }
+    }
+
+    function describe() {
+      if (!conf) return "Not connected. Progress is saved on this device only.";
+      if (status === "ok") return "Synced with the server" + (lastOk ? " at " + new Date(lastOk).toLocaleTimeString() : "") + ".";
+      if (status === "syncing") return "Syncing...";
+      if (status === "offline") return "Cannot reach the server right now. Progress is kept on this device and will sync later.";
+      if (status === "error") return "The server refused the sync key. Open the sync link again.";
+      if (status === "choose") return "Choose which progress to keep (see Settings).";
+      return "";
+    }
+
+    async function call(method, body) {
+      const res = await fetch(conf.url + "/api/progress", {
+        method: method,
+        headers: Object.assign({ "X-Sync-Key": conf.key }, body ? { "Content-Type": "application/json" } : {}),
+        body: body ? JSON.stringify(body) : undefined,
+        cache: "no-store",
+      });
+      if (res.status === 403) throw new Error("key");
+      if (!res.ok) throw new Error("http " + res.status);
+      return res.json();
+    }
+
+    function hasProgress(s) {
+      return Object.keys(s.facts).length > 0 || s.stars > 0;
+    }
+
+    function adopt(server, sentEdits) {
+      // Merge again, so answers given while the request was out are kept.
+      state = merge(state, sanitize(server));
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+      starEl.textContent = "\u2B50 " + state.stars;
+      if (edits === sentEdits) dirty = false;
+    }
+
+    async function run() {
+      if (!conf || busy || status === "choose") return;
+      busy = true;
+      setStatus("syncing");
+      try {
+        if (conf.first) {
+          // First time on this device: if both sides already have progress, ask.
+          const got = await call("GET");
+          const server = got.state ? sanitize(got.state) : null;
+          if (server && hasProgress(server) && hasProgress(state)) {
+            pendingChoice = server;
+            busy = false;
+            setStatus("choose");
+            if (onChoose) onChoose();
+            return;
+          }
+          conf.first = false;
+          localStorage.setItem(CONF_KEY, JSON.stringify(conf));
+        }
+        const sent = edits;
+        const got = await call("POST", { state: state });
+        adopt(got.state, sent);
+        lastOk = Date.now();
+        setStatus("ok");
+      } catch (e) {
+        setStatus(e.message === "key" ? "error" : "offline");
+      }
+      busy = false;
+      if (dirty && status === "ok") schedule(300);
+      if (onSynced) onSynced();
+    }
+
+    function schedule(ms) {
+      clearTimeout(timer);
+      timer = setTimeout(run, ms);
+    }
+
+    let onChoose = null;
+    let onSynced = null;
+
+    return {
+      start(chooseCb, syncedCb) {
+        onChoose = chooseCb;
+        onSynced = syncedCb;
+        setStatus(conf ? "syncing" : "off");
+        if (conf) run();
+        document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") schedule(100); });
+        window.addEventListener("online", () => schedule(100));
+        window.addEventListener("hashchange", () => { if (readLink()) { status = "off"; schedule(0); } });
+        setInterval(() => { if (document.visibilityState === "visible" && (dirty || status !== "ok")) run(); }, 30000);
+      },
+      changed() {
+        edits++;
+        dirty = true;
+        if (conf) schedule(1500);
+      },
+      now() { if (conf) schedule(0); },
+      connected() { return !!conf; },
+      describe: describe,
+      status() { return status; },
+      choice() { return pendingChoice; },
+      // how: "server" keeps the server copy, "device" keeps this device's, "both" combines them.
+      resolve(how) {
+        const server = pendingChoice;
+        if (!server) return;
+        const keep = sanitize(JSON.parse(JSON.stringify(state)));
+        try { localStorage.setItem(STORE_KEY + ".beforeSync", JSON.stringify(keep)); } catch (e) { /* ignore */ }
+        if (how === "server") {
+          state = server;
+        } else if (how === "device") {
+          // A reset stamp newer than everything on the server makes this copy win everywhere.
+          state.resetAt = Date.now();
+          Object.keys(state.facts).forEach((k) => { state.facts[k].t = state.resetAt + 1; });
+        } else {
+          state = merge(state, server);
+        }
+        pendingChoice = null;
+        conf.first = false;
+        localStorage.setItem(CONF_KEY, JSON.stringify(conf));
+        status = "syncing";
+        save();
+        schedule(0);
+      },
+      disconnect() {
+        conf = null;
+        pendingChoice = null;
+        localStorage.removeItem(CONF_KEY);
+        setStatus("off");
+      },
+    };
+  })();
 
   /* ---------- helpers ---------- */
 
@@ -102,7 +324,7 @@
   function getFact(a, b) {
     const key = factKey(a, b);
     if (!state.facts[key]) {
-      state.facts[key] = { box: 0, due: todayStr(), right: 0, wrong: 0 };
+      state.facts[key] = { box: 0, due: todayStr(), right: 0, wrong: 0, t: 0 };
     }
     return state.facts[key];
   }
@@ -354,7 +576,7 @@
     );
     document.getElementById("practiceThis").addEventListener("click", () => {
       state.lastTables = [n];
-      save();
+      touchSettings();
       startPractice([n], 12);
     });
   }
@@ -375,8 +597,13 @@
             [10, 20, 30].map((c) => '<button class="btn ' + (c === count ? "" : "ghost") + '" data-c="' + c + '">' + c + "</button>").join("") +
             "</div></section>"
           : "") +
-        '<button class="btn big" id="start" ' + (selected.length ? "" : "disabled") + ">Start →</button>"
+        '<button class="btn big" id="start" ' + (selected.length ? "" : "disabled") + ">Start →</button>" +
+        (mode === "practice" && trickiestFacts(1).length
+          ? '<button class="btn big ghost" id="tricky" style="margin-top:12px">\uD83C\uDFAF Practice my trickiest facts</button>'
+          : "")
       );
+      const trickyBtn = document.getElementById("tricky");
+      if (trickyBtn) trickyBtn.addEventListener("click", () => startTricky(count));
       app.querySelectorAll("[data-t]").forEach((b) =>
         b.addEventListener("click", () => {
           const t = +b.dataset.t;
@@ -393,7 +620,7 @@
       document.getElementById("none").addEventListener("click", () => { selected = []; render(); });
       document.getElementById("start").addEventListener("click", () => {
         state.lastTables = selected;
-        save();
+        touchSettings();
         if (mode === "speed") startSpeed(selected);
         else startPractice(selected, count);
       });
@@ -419,22 +646,49 @@
     return out;
   }
 
-  // Weighted pick: weaker facts show up more often.
+  // How often a fact should come up in Practice and Speed Round. Weaker facts
+  // (low box) come up more, and facts that are often answered wrong (the
+  // "trickiest facts") much more: a fact missed half the time weighs about
+  // 15 times as much as a mastered one.
+  function factWeight(a, b) {
+    const f = state.facts[factKey(a, b)];
+    if (!f) return 6;
+    const base = 6 - f.box;
+    const tries = f.right + f.wrong;
+    const errRate = tries ? f.wrong / tries : 0;
+    return Math.max(1, Math.round(base * (1 + 3 * errRate) + (f.wrong > 0 ? 3 : 0)));
+  }
+
+  // The facts missed most often, worst first.
+  function trickiestFacts(limit) {
+    return allFacts()
+      .map(([a, b]) => ({ a, b, f: state.facts[factKey(a, b)] }))
+      .filter((x) => x.f && x.f.wrong > 0)
+      .sort((x, y) => y.f.wrong / (y.f.right + y.f.wrong) - x.f.wrong / (x.f.right + x.f.wrong) || y.f.wrong - x.f.wrong || x.f.box - y.f.box)
+      .slice(0, limit);
+  }
+
+  // Weighted pick. No fact twice in a row, and no fact more than a few times.
   function pickWeighted(pool, count) {
     const out = [];
+    const used = {};
+    const cap = Math.max(3, Math.ceil(count / pool.length) + 1);
     let bag = [];
-    while (out.length < count) {
+    let guard = 0;
+    while (out.length < count && guard++ < count * 50) {
       if (!bag.length) {
-        bag = [];
         pool.forEach((p) => {
-          const w = 6 - peekBox(p[0], p[1]);
+          const w = factWeight(p[0], p[1]);
           for (let i = 0; i < w; i++) bag.push(p);
         });
         shuffle(bag);
       }
       const p = bag.pop();
+      const k = factKey(p[0], p[1]);
       const last = out[out.length - 1];
-      if (pool.length > 1 && last && factKey(last[0], last[1]) === factKey(p[0], p[1])) continue;
+      if (pool.length > 1 && last && factKey(last[0], last[1]) === k) continue;
+      if ((used[k] || 0) >= cap) continue;
+      used[k] = (used[k] || 0) + 1;
       out.push(randomOrder(p));
     }
     return out;
@@ -489,14 +743,19 @@
 
   function record(a, b, correct, ms) {
     const f = getFact(a, b);
+    f.t = Date.now();
     if (correct) {
       f.right++;
-      if (ms <= SLOW_MS) {
-        f.box = Math.min(5, f.box + 1);
-        f.due = todayStr(INTERVAL_DAYS[f.box]);
-      } else {
-        f.box = Math.max(1, f.box);
-        f.due = todayStr(1);
+      // A fact moves up at most once per due date, so a long practice
+      // session cannot rush it to "mastered" in one day.
+      if (f.due <= todayStr()) {
+        if (ms <= SLOW_MS) {
+          f.box = Math.min(5, f.box + 1);
+          f.due = todayStr(INTERVAL_DAYS[f.box]);
+        } else {
+          f.box = Math.max(1, f.box);
+          f.due = todayStr(1);
+        }
       }
     } else {
       f.wrong++;
@@ -515,6 +774,21 @@
 
   function startPractice(tables, count) {
     startQuiz({ title: "Practice", questions: pickWeighted(factsForTables(tables), count), retryWrong: true, again: () => startPractice(tables, count) });
+  }
+
+  function startTricky(count) {
+    const pool = trickiestFacts(12).map((x) => [x.a, x.b]);
+    if (!pool.length) return;
+    if (pool.length < 8) {
+      // Too few for a good round: add the weakest other facts already started.
+      const have = new Set(pool.map((p) => factKey(p[0], p[1])));
+      allFacts()
+        .filter((p) => !have.has(factKey(p[0], p[1])) && peekBox(p[0], p[1]) > 0)
+        .sort((p, q) => factWeight(q[0], q[1]) - factWeight(p[0], p[1]))
+        .slice(0, 8 - pool.length)
+        .forEach((p) => pool.push(p));
+    }
+    startQuiz({ title: "Trickiest Facts", questions: pickWeighted(pool, count), retryWrong: true, again: () => startTricky(count) });
   }
 
   function startSpeed(tables) {
@@ -700,9 +974,21 @@
       return;
     }
 
-    document.getElementById("pad").addEventListener("click", (e) => {
+    // React on pointerdown, not click: fast taps like 2, 2 for 22 then never
+    // turn into a double-tap zoom or a lost tap on phones.
+    const pad = document.getElementById("pad");
+    pad.addEventListener("pointerdown", (e) => {
       const btn = e.target.closest("[data-k]");
-      if (btn) press(btn.dataset.k);
+      if (!btn) return;
+      e.preventDefault();
+      btn.classList.add("pressed");
+      later(() => btn.classList.remove("pressed"), 120);
+      press(btn.dataset.k);
+    });
+    pad.addEventListener("click", (e) => {
+      // Only clicks without a pointer (keyboard or screen reader) get here as real presses.
+      const btn = e.target.closest("[data-k]");
+      if (btn && e.detail === 0) press(btn.dataset.k);
     });
     document.onkeydown = (e) => {
       if (/^[0-9]$/.test(e.key)) press(e.key);
@@ -750,11 +1036,7 @@
     const facts = allFacts();
     const mastered = facts.filter(([a, b]) => peekBox(a, b) >= 4).length;
     const seen = facts.filter(([a, b]) => peekBox(a, b) > 0).length;
-    const tricky = facts
-      .map(([a, b]) => ({ a, b, f: state.facts[factKey(a, b)] }))
-      .filter((x) => x.f && x.f.wrong > 0)
-      .sort((x, y) => y.f.wrong - x.f.wrong || x.f.box - y.f.box)
-      .slice(0, 10);
+    const tricky = trickiestFacts(10);
     let days = "";
     for (let i = -6; i <= 0; i++) {
       const d = state.days[todayStr(i)];
@@ -772,15 +1054,18 @@
       (tricky.length
         ? '<section class="card"><h2>Trickiest facts</h2><div class="miss-list">' +
           tricky.map((x) => "<span>" + x.a + " × " + x.b + " = " + x.a * x.b + " (missed " + x.f.wrong + ")</span>").join("") +
-          "</div></section>"
+          '</div><button class="btn" id="practiceTricky" style="margin-top:12px">Practice these →</button></section>'
         : "") +
       '<section class="card"><h2>Last 7 days</h2><div class="skip">' + days + "</div></section>"
     );
+    const pt = document.getElementById("practiceTricky");
+    if (pt) pt.addEventListener("click", () => startTricky(20));
   }
 
   /* ---------- settings ---------- */
 
   function showSettings() {
+    stopTimers();
     titleEl.textContent = "Settings";
     const s = state.settings;
     h(
@@ -792,17 +1077,23 @@
         '<div class="setting"><label for="sSound">Sound effects</label><input type="checkbox" id="sSound"' + (s.sound ? " checked" : "") + "></div>" +
         '<div class="setting"><label for="sVoice">Read questions out loud</label><input type="checkbox" id="sVoice"' + (s.voice ? " checked" : "") + "></div>" +
       "</section>" +
-      '<section class="card"><h2>Backup</h2><p class="sub">Progress is saved on this device only. Copy the backup code to move it to another device.</p>' +
+      syncCardHtml() +
+      '<section class="card"><h2>Backup</h2><p class="sub">' + (Sync.connected() ? "A backup code is a copy of the progress you can keep or paste on another device." : "Progress is saved on this device only. Copy the backup code to move it to another device.") + "</p>" +
+        ' +
         '<textarea id="backup"></textarea>' +
         '<div class="row" style="margin-top:8px"><button class="btn ghost" id="export">Show backup code</button>' +
         '<button class="btn ghost" id="import">Load backup code</button></div><p class="sub" id="bMsg"></p></section>' +
       '<section class="card"><h2>Start over</h2><button class="btn ghost" id="reset">Reset all progress</button><p class="sub" id="rMsg"></p></section>'
     );
     const nameEl = document.getElementById("sName");
-    nameEl.addEventListener("input", () => { s.name = nameEl.value.trim() || "Friend"; save(); });
-    document.getElementById("sMax").addEventListener("change", (e) => { s.maxFactor = +e.target.value; save(); });
-    document.getElementById("sSound").addEventListener("change", (e) => { s.sound = e.target.checked; save(); });
-    document.getElementById("sVoice").addEventListener("change", (e) => { s.voice = e.target.checked; save(); say("Hello " + s.name); });
+    nameEl.addEventListener("input", () => { state.settings.name = nameEl.value.trim() || "Friend"; touchSettings(); });
+    document.getElementById("sMax").addEventListener("change", (e) => { state.settings.maxFactor = +e.target.value; touchSettings(); });
+    document.getElementById("sSound").addEventListener("change", (e) => { state.settings.sound = e.target.checked; touchSettings(); });
+    document.getElementById("sVoice").addEventListener("change", (e) => { state.settings.voice = e.target.checked; touchSettings(); say("Hello " + state.settings.name); });
+    const disc = document.getElementById("syncOff");
+    if (disc) disc.addEventListener("click", () => { Sync.disconnect(); showSettings(); });
+    const choose = document.getElementById("syncChoose");
+    if (choose) choose.addEventListener("click", showSyncChoice);
     const box = document.getElementById("backup");
     const msg = document.getElementById("bMsg");
     document.getElementById("export").addEventListener("click", () => {
@@ -826,17 +1117,69 @@
       if (!armed) {
         armed = true;
         e.target.textContent = "Tap again to really reset";
-        document.getElementById("rMsg").textContent = "This deletes all stars and progress on this device.";
+        document.getElementById("rMsg").textContent = Sync.connected()
+          ? "This deletes all stars and progress on every synced device."
+          : "This deletes all stars and progress on this device.";
         return;
       }
       const keepName = state.settings.name;
       state = defaultState();
       state.settings.name = keepName;
+      state.resetAt = Date.now();
+      state.settingsT = state.resetAt;
       save();
       goHome();
     });
   }
 
-  save();
+  /* ---------- sync screens ---------- */
+
+  function syncCardHtml() {
+    return (
+      '<section class="card"><h2>Sync</h2><p class="sub">' + esc(Sync.describe()) + "</p>" +
+      (Sync.connected()
+        ? '<div class="row" style="margin-top:8px">' +
+          (Sync.status() === "choose" ? '<button class="btn" id="syncChoose">Choose progress</button>' : "") +
+          '<button class="btn ghost" id="syncOff">Stop syncing on this device</button></div>'
+        : '<p class="sub">To sync, open the sync link from the Mac mini setup on this device.</p>') +
+      "</section>"
+    );
+  }
+
+  function summary(s) {
+    const facts = Object.keys(s.facts).filter((k) => s.facts[k].box > 0).length;
+    const mastered = Object.keys(s.facts).filter((k) => s.facts[k].box >= 4).length;
+    return facts + " facts started, " + mastered + " mastered, " + s.stars + " stars";
+  }
+
+  function showSyncChoice() {
+    const server = Sync.choice();
+    if (!server) return;
+    stopTimers();
+    titleEl.textContent = "Sync";
+    h(
+      '<section class="card"><h2>Which progress should we keep?</h2>' +
+        '<p class="sub">This device and the server both have progress.</p>' +
+        '<p><b>This device:</b> ' + summary(state) + "<br><b>Server:</b> " + summary(server) + "</p>" +
+        '<div class="fact-list">' +
+          '<button class="btn" data-how="both">Combine both</button>' +
+          '<button class="btn ghost" data-how="server">Use the server progress</button>' +
+          '<button class="btn ghost" data-how="device">Use this device\'s progress</button>' +
+        "</div></section>"
+    );
+    app.querySelectorAll("[data-how]").forEach((b) =>
+      b.addEventListener("click", () => {
+        Sync.resolve(b.dataset.how);
+        goHome();
+      })
+    );
+  }
+
+  function afterSync() {
+    if (app.querySelector(".menu")) goHome();
+  }
+
+  starEl.textContent = "\u2B50 " + state.stars;
+  Sync.start(showSyncChoice, afterSync);
   goHome();
 })();

@@ -23,6 +23,15 @@ html, body {
 
 button { font: inherit; color: inherit; cursor: pointer; }
 
+/* No double-tap zoom anywhere (taps like 2, 2 for 22 must stay two taps). */
+html, body, button, .pad { touch-action: manipulation; }
+.pad, .pad button, .menu button, .table-picker button {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.sync-dot { font-size: 1.1rem; min-width: 1.4em; text-align: center; cursor: pointer; }
+
 .topbar {
   position: sticky;
   top: 0;
@@ -214,7 +223,7 @@ main {
   padding: 14px 0;
   box-shadow: 0 4px 0 #c7d2fe;
 }
-.pad button:active { transform: translateY(3px); box-shadow: 0 1px 0 #c7d2fe; }
+.pad button:active, .pad button.pressed { transform: translateY(3px); box-shadow: 0 1px 0 #c7d2fe; }
 .pad .go { background: var(--good); color: #fff; box-shadow: 0 4px 0 #15803d; }
 .pad .del { background: #fee2e2; box-shadow: 0 4px 0 #fecaca; }
 

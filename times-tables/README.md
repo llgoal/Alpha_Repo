@@ -19,8 +19,33 @@ After a wrong answer the app shows the answer and a strategy hint, and the child
 right answer before moving on. The missed fact comes back a few questions later.
 Correct answers slower than 6 seconds count as right but do not move the fact up.
 
-Progress is stored in `localStorage` on the device. Settings has a backup code to move it
-to another device.
+In Practice and Speed Round, facts that are often answered wrong (the "trickiest facts")
+come up much more often, and Practice has a "Practice my trickiest facts" round.
+A fact moves up at most one box per due date, so a long practice session cannot mark it
+mastered in one day.
+
+Number buttons react on touch-down and the page turns off double-tap zoom, so typing 22 or
+33 on a phone is two quick taps, not a zoom.
+
+## Progress and sync
+Progress is stored in `localStorage` on the device, and, once the device has opened the sync
+link, also on the sync server on the Mac mini (`server/`). Every answer is sent a moment
+later; a device that is offline keeps its progress and sends it when it is back. The server
+merges what devices send (the latest answer to each fact wins), so two devices never
+overwrite each other. A cloud icon in the top bar shows the sync state.
+
+When a device that already has progress connects to a server that also has progress, the
+app asks: combine both, use the server's, or use this device's.
+
+### Server setup (Mac mini)
+
+    cd ~/alpha_repo && git checkout main && git pull
+    bash times-tables/server/install-mac.sh
+
+It starts the server (port 8767, local only) with launchd, opens it through Tailscale Funnel
+on port 10000, and prints the sync link. Open the link once on each device, the device with
+the current progress first. Data: `~/.timestables/progress.json`, daily backups in
+`~/.timestables/backups/`. Tests: `python3 -m unittest discover times-tables/server/tests`.
 
 ## Running
 Open `index.html` in a browser, or serve the folder with any static server:
