@@ -743,7 +743,7 @@
 
   function record(a, b, correct, ms) {
     const f = getFact(a, b);
-    f.t = Date.now();
+    const before = f.box + "|" + f.due;
     if (correct) {
       f.right++;
       // A fact moves up at most once per due date, so a long practice
@@ -762,6 +762,9 @@
       f.box = 1;
       f.due = todayStr();
     }
+    // Only a change of box or due date stamps the fact, so an extra correct
+    // answer on a device with an old copy cannot win the merge over newer progress.
+    if (f.box + "|" + f.due !== before || !correct) f.t = Date.now();
     const d = state.days[todayStr()] || (state.days[todayStr()] = { answered: 0, correct: 0 });
     d.answered++;
     if (correct) d.correct++;
