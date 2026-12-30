@@ -28,26 +28,22 @@ Number buttons react on touch-down and the page turns off double-tap zoom, so ty
 33 on a phone is two quick taps, not a zoom.
 
 ## Progress and sync
-Progress is stored in `localStorage` on the device, and, once the device has opened the sync
-link, also on the sync server on the Mac mini (`server/`). Every answer is sent a moment
-later; a device that is offline keeps its progress and sends it when it is back. The server
-merges what devices send (the latest answer to each fact wins), so two devices never
-overwrite each other. A cloud icon in the top bar shows the sync state.
+Progress is stored in `localStorage` on the device and, once the device is connected, in a
+secret GitHub Gist (`times-tables-progress.json`) on Leon's account. There is no server: the
+page talks to the GitHub API directly. Every answer is sent a few seconds later; a device
+that is offline keeps its progress and sends it when it is back. Each sync reads the gist,
+merges (the latest answer to each fact wins, day counts and stars keep the larger number, a
+reset wins over older data) and writes it back, so two devices never overwrite each other.
+GitHub keeps every revision of the gist, which doubles as a history and backup.
+A cloud icon in the top bar shows the sync state.
 
-When a device that already has progress connects to a server that also has progress, the
-app asks: combine both, use the server's, or use this device's.
+### Setup
+1. Make a fine-grained token at https://github.com/settings/personal-access-tokens/new :
+   Account permissions, Gists: Read and write. Nothing else is needed.
+2. On the device that has the current progress, open Settings, paste the token, Connect.
+   The app finds or creates the gist and uploads the progress.
+3. Settings then shows a sync link. Open it once on every other device. If a device already
+   has progress, the app asks: combine both, use the progress on GitHub, or keep this device's.
 
-### Server setup (Mac mini)
-
-    cd ~/alpha_repo && git checkout main && git pull
-    bash times-tables/server/install-mac.sh
-
-It starts the server (port 8767, local only) with launchd, opens it through Tailscale Funnel
-on port 10000, and prints the sync link. Open the link once on each device, the device with
-the current progress first. Data: `~/.timestables/progress.json`, daily backups in
-`~/.timestables/backups/`. Tests: `python3 -m unittest discover times-tables/server/tests`.
-
-## Running
-Open `index.html` in a browser, or serve the folder with any static server:
-
-    cd times-tables && python3 -m http.server 8000
+The token is kept in the browser's storage on each device; treat the sync link like a
+password.

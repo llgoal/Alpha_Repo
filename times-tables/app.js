@@ -51,7 +51,7 @@
   }
 
   // Accept only well-formed values, so a pasted backup code or a server reply
-  // cannot inject markup. Same rules as sanitize() in server/server.py.
+  // cannot inject markup. 
   function sanitize(data) {
     const base = defaultState();
     if (!data || typeof data !== "object") return base;
@@ -86,8 +86,7 @@
     return base;
   }
 
-  // Combine two progress states. Same rules as merge() in server/server.py:
-  // a newer reset wins, each fact keeps its most recently answered copy, days,
+  // Combine two progress states: a newer reset wins, each fact keeps its most recently answered copy, days,
   // stars and best speed keep the larger numbers, settings the newest.
   function merge(a, b) {
     if (a.resetAt !== b.resetAt) {
@@ -142,11 +141,15 @@
     save();
   }
 
-  /* ---------- sync with the server on the Mac mini ---------- */
+  /* ---------- sync through a secret GitHub Gist ---------- */
 
   const Sync = (function () {
+    // Progress is kept in a secret GitHub Gist (file below) on Leon's account.
+    // Each device needs a GitHub token that may only read and write gists.
     const CONF_KEY = "timesTables.sync";
-    let conf = null;
+    const API = "https://api.github.com";
+    const FILE = "times-tables-progress.json";
+    let conf = null; // { token, gist, first }
     let timer = null;
     let busy = false;
     let dirty = false;
@@ -154,22 +157,35 @@
     let status = "off"; // off | syncing | ok | offline | error | choose
     let lastOk = 0;
     let pendingChoice = null;
+    let onChoose = null;
+    let onSynced = null;
 
     try { conf = JSON.parse(localStorage.getItem(CONF_KEY) || "null"); } catch (e) { conf = null; }
+    if (conf && !conf.token) conf = null;
 
-    // A sync link looks like  index.html#sync=<server url>&key=<key>
+    function storeConf() {
+      localStorage.setItem(CONF_KEY, JSON.stringify(conf));
+    }
+
+    // A sync link looks like  index.html#token=<token>&gist=<gist id>
     function readLink() {
       const params = new URLSearchParams(location.hash.slice(1));
-      if (!params.get("sync") || !params.get("key")) return false;
-      const url = params.get("sync").replace(/\/+$/, "");
+      const token = params.get("token");
+      if (!token) return false;
       history.replaceState(null, "", location.pathname + location.search);
-      if (!/^https?:\/\/[^\s/]+$/.test(url)) return false;
-      if (conf && conf.url === url && conf.key === params.get("key")) return false;
-      conf = { url: url, key: params.get("key"), first: true };
-      localStorage.setItem(CONF_KEY, JSON.stringify(conf));
+      return connect(token, params.get("gist") || "");
+    }
+
+    function connect(token, gist) {
+      token = String(token).trim();
+      gist = String(gist || "").trim();
+      if (!/^[A-Za-z0-9_]{20,255}$/.test(token) || (gist && !/^[0-9a-f]{20,40}$/.test(gist))) return false;
+      if (conf && conf.token === token && (!gist || conf.gist === gist)) return false;
+      conf = { token: token, gist: gist, first: true };
+      storeConf();
+      status = "off";
       return true;
     }
-    readLink();
 
     function setStatus(s) {
       status = s;
@@ -183,36 +199,59 @@
 
     function describe() {
       if (!conf) return "Not connected. Progress is saved on this device only.";
-      if (status === "ok") return "Synced with the server" + (lastOk ? " at " + new Date(lastOk).toLocaleTimeString() : "") + ".";
+      if (status === "ok") return "Synced with GitHub" + (lastOk ? " at " + new Date(lastOk).toLocaleTimeString() : "") + ".";
       if (status === "syncing") return "Syncing...";
-      if (status === "offline") return "Cannot reach the server right now. Progress is kept on this device and will sync later.";
-      if (status === "error") return "The server refused the sync key. Open the sync link again.";
-      if (status === "choose") return "Choose which progress to keep (see Settings).";
+      if (status === "offline") return "Cannot reach GitHub right now. Progress is kept on this device and will sync later.";
+      if (status === "error") return "GitHub refused the token (it may have expired). Connect again with a new token.";
+      if (status === "choose") return "Choose which progress to keep.";
       return "";
     }
 
-    async function call(method, body) {
-      const res = await fetch(conf.url + "/api/progress", {
+    async function gh(method, path, body) {
+      const res = await fetch(API + path, {
         method: method,
-        headers: Object.assign({ "X-Sync-Key": conf.key }, body ? { "Content-Type": "application/json" } : {}),
+        headers: Object.assign(
+          { Authorization: "Bearer " + conf.token, Accept: "application/vnd.github+json" },
+          body ? { "Content-Type": "application/json" } : {}
+        ),
         body: body ? JSON.stringify(body) : undefined,
         cache: "no-store",
       });
-      if (res.status === 403) throw new Error("key");
+      if (res.status === 401 || res.status === 403) throw new Error("auth");
+      if (res.status === 404 && path.indexOf("/gists/") === 0) throw new Error("gone");
       if (!res.ok) throw new Error("http " + res.status);
       return res.json();
     }
 
-    function hasProgress(s) {
-      return Object.keys(s.facts).length > 0 || s.stars > 0;
+    async function fileState(gist) {
+      const f = gist.files && gist.files[FILE];
+      if (!f) return null;
+      let text = f.content;
+      if (f.truncated) {
+        const res = await fetch(f.raw_url, { cache: "no-store" });
+        text = await res.text();
+      }
+      try { return sanitize(JSON.parse(text)); } catch (e) { return null; }
     }
 
-    function adopt(server, sentEdits) {
-      // Merge again, so answers given while the request was out are kept.
-      state = merge(state, sanitize(server));
-      try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
-      starEl.textContent = "\u2B50 " + state.stars;
-      if (edits === sentEdits) dirty = false;
+    // Find the progress gist on this account, or make one.
+    async function findGist() {
+      for (let page = 1; page <= 10; page++) {
+        const list = await gh("GET", "/gists?per_page=100&page=" + page);
+        const hit = list.find((g) => g.files && g.files[FILE]);
+        if (hit) return hit.id;
+        if (list.length < 100) break;
+      }
+      const made = await gh("POST", "/gists", {
+        description: "Times Tables Trainer progress",
+        public: false,
+        files: { [FILE]: { content: JSON.stringify(state) } },
+      });
+      return made.id;
+    }
+
+    function hasProgress(s) {
+      return Object.keys(s.facts).length > 0 || s.stars > 0;
     }
 
     async function run() {
@@ -220,30 +259,48 @@
       busy = true;
       setStatus("syncing");
       try {
-        if (conf.first) {
-          // First time on this device: if both sides already have progress, ask.
-          const got = await call("GET");
-          const server = got.state ? sanitize(got.state) : null;
-          if (server && hasProgress(server) && hasProgress(state)) {
-            pendingChoice = server;
-            busy = false;
-            setStatus("choose");
-            if (onChoose) onChoose();
-            return;
-          }
-          conf.first = false;
-          localStorage.setItem(CONF_KEY, JSON.stringify(conf));
+        if (!conf.gist) {
+          conf.gist = await findGist();
+          storeConf();
         }
         const sent = edits;
-        const got = await call("POST", { state: state });
-        adopt(got.state, sent);
+        let remote;
+        try {
+          remote = await fileState(await gh("GET", "/gists/" + conf.gist));
+        } catch (e) {
+          if (e.message !== "gone") throw e;
+          conf.gist = await findGist();
+          storeConf();
+          remote = await fileState(await gh("GET", "/gists/" + conf.gist));
+        }
+        if (conf.first && remote && hasProgress(remote) && hasProgress(state) && JSON.stringify(remote) !== JSON.stringify(state)) {
+          // First time on this device and both sides already have progress: ask.
+          pendingChoice = remote;
+          busy = false;
+          setStatus("choose");
+          if (onChoose) onChoose();
+          return;
+        }
+        if (conf.first) {
+          conf.first = false;
+          storeConf();
+        }
+        const merged = remote ? merge(state, remote) : state;
+        if (!remote || JSON.stringify(merged) !== JSON.stringify(remote)) {
+          await gh("PATCH", "/gists/" + conf.gist, { files: { [FILE]: { content: JSON.stringify(merged) } } });
+        }
+        // Merge again, so answers given while the requests were out are kept.
+        state = merge(state, merged);
+        try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+        starEl.textContent = "\u2B50 " + state.stars;
+        if (edits === sent) dirty = false;
         lastOk = Date.now();
         setStatus("ok");
       } catch (e) {
-        setStatus(e.message === "key" ? "error" : "offline");
+        setStatus(e.message === "auth" ? "error" : "offline");
       }
       busy = false;
-      if (dirty && status === "ok") schedule(300);
+      if (dirty && status === "ok") schedule(1000);
       if (onSynced) onSynced();
     }
 
@@ -252,8 +309,7 @@
       timer = setTimeout(run, ms);
     }
 
-    let onChoose = null;
-    let onSynced = null;
+    readLink();
 
     return {
       start(chooseCb, syncedCb) {
@@ -261,39 +317,50 @@
         onSynced = syncedCb;
         setStatus(conf ? "syncing" : "off");
         if (conf) run();
-        document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") schedule(100); });
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") schedule(100);
+          else if (dirty) run();
+        });
         window.addEventListener("online", () => schedule(100));
-        window.addEventListener("hashchange", () => { if (readLink()) { status = "off"; schedule(0); } });
-        setInterval(() => { if (document.visibilityState === "visible" && (dirty || status !== "ok")) run(); }, 30000);
+        window.addEventListener("hashchange", () => { if (readLink()) schedule(0); });
+        setInterval(() => { if (document.visibilityState === "visible" && (dirty || status !== "ok")) run(); }, 60000);
       },
       changed() {
         edits++;
         dirty = true;
-        if (conf) schedule(1500);
+        if (conf) schedule(4000);
       },
-      now() { if (conf) schedule(0); },
+      connect(token, gist) {
+        const ok = connect(token, gist);
+        if (ok) schedule(0);
+        return ok;
+      },
+      link() {
+        if (!conf || !conf.gist) return "";
+        return location.origin + location.pathname + "#token=" + encodeURIComponent(conf.token) + "&gist=" + conf.gist;
+      },
       connected() { return !!conf; },
       describe: describe,
       status() { return status; },
       choice() { return pendingChoice; },
-      // how: "server" keeps the server copy, "device" keeps this device's, "both" combines them.
+      // how: "server" keeps the saved copy, "device" keeps this device's, "both" combines them.
       resolve(how) {
-        const server = pendingChoice;
-        if (!server) return;
+        const remote = pendingChoice;
+        if (!remote) return;
         const keep = sanitize(JSON.parse(JSON.stringify(state)));
         try { localStorage.setItem(STORE_KEY + ".beforeSync", JSON.stringify(keep)); } catch (e) { /* ignore */ }
         if (how === "server") {
-          state = server;
+          state = remote;
         } else if (how === "device") {
-          // A reset stamp newer than everything on the server makes this copy win everywhere.
+          // A reset stamp newer than everything saved makes this copy win everywhere.
           state.resetAt = Date.now();
           Object.keys(state.facts).forEach((k) => { state.facts[k].t = state.resetAt + 1; });
         } else {
-          state = merge(state, server);
+          state = merge(state, remote);
         }
         pendingChoice = null;
         conf.first = false;
-        localStorage.setItem(CONF_KEY, JSON.stringify(conf));
+        storeConf();
         status = "syncing";
         save();
         schedule(0);
@@ -1094,6 +1161,16 @@
     document.getElementById("sVoice").addEventListener("change", (e) => { state.settings.voice = e.target.checked; touchSettings(); say("Hello " + state.settings.name); });
     const disc = document.getElementById("syncOff");
     if (disc) disc.addEventListener("click", () => { Sync.disconnect(); showSettings(); });
+    const conn = document.getElementById("syncConnect");
+    if (conn) conn.addEventListener("click", () => {
+      if (Sync.connect(document.getElementById("syncToken").value, "")) {
+        showSettings();
+      } else {
+        document.getElementById("syncMsg").textContent = "That does not look like a GitHub token.";
+      }
+    });
+    const linkBox = document.getElementById("syncLink");
+    if (linkBox) linkBox.addEventListener("focus", () => linkBox.select());
     const choose = document.getElementById("syncChoose");
     if (choose) choose.addEventListener("click", showSyncChoice);
     const box = document.getElementById("backup");
@@ -1137,14 +1214,22 @@
   /* ---------- sync screens ---------- */
 
   function syncCardHtml() {
+    if (!Sync.connected()) {
+      return (
+        '<section class="card"><h2>Sync</h2><p class="sub">' + esc(Sync.describe()) +
+        " To keep progress on GitHub and share it between devices, paste a GitHub token that can read and write gists.</p>" +
+        '<div class="setting"><input type="text" id="syncToken" placeholder="GitHub token" autocomplete="off" autocapitalize="off" spellcheck="false" style="flex:1"></div>' +
+        '<div class="row" style="margin-top:8px"><button class="btn" id="syncConnect">Connect</button></div><p class="sub" id="syncMsg"></p></section>'
+      );
+    }
     return (
       '<section class="card"><h2>Sync</h2><p class="sub">' + esc(Sync.describe()) + "</p>" +
-      (Sync.connected()
-        ? '<div class="row" style="margin-top:8px">' +
-          (Sync.status() === "choose" ? '<button class="btn" id="syncChoose">Choose progress</button>' : "") +
-          '<button class="btn ghost" id="syncOff">Stop syncing on this device</button></div>'
-        : '<p class="sub">To sync, open the sync link from the Mac mini setup on this device.</p>') +
-      "</section>"
+      (Sync.link()
+        ? '<p class="sub">Sync link for another device (keep it private, it contains the token):</p><textarea id="syncLink" readonly>' + esc(Sync.link()) + "</textarea>"
+        : "") +
+      '<div class="row" style="margin-top:8px">' +
+        (Sync.status() === "choose" ? '<button class="btn" id="syncChoose">Choose progress</button>' : "") +
+        '<button class="btn ghost" id="syncOff">Stop syncing on this device</button></div></section>'
     );
   }
 
@@ -1161,11 +1246,11 @@
     titleEl.textContent = "Sync";
     h(
       '<section class="card"><h2>Which progress should we keep?</h2>' +
-        '<p class="sub">This device and the server both have progress.</p>' +
-        '<p><b>This device:</b> ' + summary(state) + "<br><b>Server:</b> " + summary(server) + "</p>" +
+        '<p class="sub">This device and GitHub both have progress.</p>' +
+        '<p><b>This device:</b> ' + summary(state) + "<br><b>On GitHub:</b> " + summary(server) + "</p>" +
         '<div class="fact-list">' +
           '<button class="btn" data-how="both">Combine both</button>' +
-          '<button class="btn ghost" data-how="server">Use the server progress</button>' +
+          '<button class="btn ghost" data-how="server">Use the progress on GitHub</button>' +
           '<button class="btn ghost" data-how="device">Use this device\'s progress</button>' +
         "</div></section>"
     );
@@ -1179,6 +1264,7 @@
 
   function afterSync() {
     if (app.querySelector(".menu")) goHome();
+    else if (document.getElementById("syncOff") && !document.getElementById("syncLink") && Sync.link()) showSettings();
   }
 
   starEl.textContent = "\u2B50 " + state.stars;
