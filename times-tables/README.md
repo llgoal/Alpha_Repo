@@ -47,3 +47,7 @@ A cloud icon in the top bar shows the sync state.
 
 The token is kept in the browser's storage on each device; treat the sync link like a
 password.
+
+When the token expires, sync stops (the cloud icon turns into a warning) but every device
+keeps its progress. Make a new token the same way, then paste it in Settings on one device
+and open the new sync link on the others.
