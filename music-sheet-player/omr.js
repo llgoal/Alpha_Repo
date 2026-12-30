@@ -516,6 +516,11 @@
     for (const e of result.events) for (const p of e.pitches || []) delete p.head;
     // A time signature read as numbers must agree with the bars' contents.
     for (const st of result.staves) if (/^\d+\/\d+$/.test(st.time || '') && Math.abs(timeToBeats(st.time) - result.barLength) > 1e-6) st.time = 'digits';
+    return addMaps(result);
+  }
+
+  function addMaps(result) {
+    const { width: w, height: h, scale, skew } = result;
     // Map coordinates back to the input image.
     result.toImage = (x, y) => {
       const cx = w / 2, cy = h / 2;
@@ -533,6 +538,20 @@
       return { x: Math.cos(a) * dx + Math.sin(a) * dy + cx, y: -Math.sin(a) * dx + Math.cos(a) * dy + cy };
     };
     return result;
+  }
+
+  // The page is read on the computer (server/page_reader.py) and joined with
+  // the AI reader's answer in the browser. pack: a reading as JSON.
+  function pack(result) {
+    return JSON.stringify(result, (k, v) => (k === 'debug' ? undefined : typeof v === 'number' ? Math.round(v * 1e5) / 1e5 : v));
+  }
+  // unpack: the reading again. f: the size of the picture that was read
+  // against the one shown. Without a reading of the page: an empty one.
+  function unpack(page, f = 1) {
+    if (!page || !page.staves || !page.staves.length) return { staves: [], systems: [], events: [], marks: [], warnings: [], space: 20 * f, scale: f };
+    const local = JSON.parse(JSON.stringify(page));
+    local.scale *= f;
+    return addMaps(local);
   }
 
   function integral(bin, w, h) {
@@ -3176,47 +3195,60 @@
     return shifted;
   }
 
+  // How well two hands agree in a bar of T beats: where the events la stand
+  // on the page says when they sound among lb. ta, tb: when they do; va:
+  // their values.
+  function apart(la, va, ta, lb, tb, T) {
+    let sum = 0;
+    la.forEach((e, i) => {
+      if (e.x == null || !va[i]) return;
+      const k = lb.findIndex(o => o.x != null && o.x >= e.x);
+      const at = k < 0 ? T : k === 0 || Math.abs(lb[k].x - e.x) < 1e-6 ? tb[k] : tb[k - 1] + (tb[k] - tb[k - 1]) * (e.x - lb[k - 1].x) / Math.max(1, lb[k].x - lb[k - 1].x);
+      sum += Math.abs(ta[i] - at);
+    });
+    return sum;
+  }
+
   // Makes every hand of an overlong bar last T beats: closes the gaps
   // between its notes and, where that is not enough, corrects one value,
   // the one that keeps notes printed above each other together. Changes
   // nothing and returns false when a hand can't be made to fit.
-  function fitBar(hands, T) {
+  // Where that is not enough either, one event is taken out that is not
+  // printed: a rest too many, or a note read twice. lead: how long a note of
+  // the bar before is still held in each hand.
+  function fitBar(hands, T, lead = []) {
     const near = (a, b) => Math.abs(a - b) < 1e-6;
+    const same = (a, b) => a && b && a.type === 'note' && b.type === 'note' && a.name === b.name;
     const plans = [];
-    for (const l of hands) {
+    for (const [h, l] of hands.entries()) {
       l.sort((a, b) => a.off - b.off);
+      const from = lead[h] && l[0].off > lead[h] - 1e-6 ? lead[h] : 0;
       // One voice only: no note begins before the one before it ends.
       for (let i = 1; i < l.length; i++) if (l[i].off < l[i - 1].off + inBar(l[i - 1]) - 1e-6) return false;
       const values = l.map(inBar), options = [];
-      const add = v => { if (near(v.reduce((a, b) => a + b, 0), T)) options.push(v); };
+      const add = v => { if (near(v.reduce((a, b) => a + b, from), T)) options.push(v); };
+      const change = (i, f) => add(values.map((v, k) => (k === i ? v * f : v)));
       add(values);
-      if (!options.length) l.forEach((e, i) => { for (const f of [0.5, 2 / 3, 0.75, 1 / 3]) add(values.map((v, k) => (k === i ? v * f : v))); });
+      if (!options.length) l.forEach((e, i) => { for (const f of [0.5, 2 / 3, 0.75, 1 / 3]) change(i, f); });
+      // (A value of 0: the event goes.)
+      if (!options.length) l.forEach((e, i) => { if (e.type === 'rest' || same(e, l[i - 1]) || same(e, l[i + 1])) change(i, 0); });
       if (!options.length) return false;
-      plans.push({ l, options });
+      plans.push({ l, options, from });
     }
-    const onsets = v => { let t = 0; return v.map(b => { const at = t; t += b; return at; }); };
-    // How well two hands agree: where one stands on the page says when it
-    // sounds in the other.
-    const apart = (la, ta, lb, tb) => {
-      let sum = 0;
-      la.forEach((e, i) => {
-        if (e.x == null) return;
-        const k = lb.findIndex(o => o.x != null && o.x >= e.x);
-        const at = k < 0 ? T : k === 0 || near(lb[k].x, e.x) ? tb[k] : tb[k - 1] + (tb[k] - tb[k - 1]) * (e.x - lb[k - 1].x) / Math.max(1, lb[k].x - lb[k - 1].x);
-        sum += Math.abs(ta[i] - at);
-      });
-      return sum;
-    };
+    const onsets = (v, p) => { let t = p.from; return v.map(b => { const at = t; t += b; return at; }); };
     plans.sort((a, b) => a.options.length - b.options.length);
     const ref = plans[0];
-    const refOn = onsets(ref.options[0]);
+    const refOn = onsets(ref.options[0], ref);
     for (const p of plans) {
-      const best = p === ref ? p.options[0] : p.options.reduce((a, v) => (apart(p.l, onsets(v), ref.l, refOn) < apart(p.l, onsets(a), ref.l, refOn) ? v : a), p.options[0]);
-      const at = onsets(best);
+      const off = v => apart(p.l, v, onsets(v, p), ref.l, refOn, T);
+      const best = p === ref ? p.options[0] : p.options.reduce((a, v) => (off(v) < off(a) - 1e-9 ? v : a), p.options[0]);
+      const at = onsets(best, p);
       p.l.forEach((e, i) => {
+        e.gone = !best[i];
         if (e.written != null) { e.beats += best[i] - e.written; e.written = best[i]; } else e.beats = best[i];
         e.off = at[i];
       });
+      p.l.splice(0, p.l.length, ...p.l.filter(e => !e.gone));
     }
     return true;
   }
@@ -3244,6 +3276,7 @@
     const sig = timeToBeats(((ext.staves || []).find(s => s.time) || {}).time);
     const setBeats = (e, v) => { if (e.written != null) { e.beats += v - e.written; e.written = v; } else e.beats = v; };
     let fixed = 0;
+    let held = new Map(); // staff -> how long a note of the bar before goes on
     for (const m of ids) {
       const list = byM.get(m);
       const hands = new Map();
@@ -3270,7 +3303,18 @@
               if (!best || score < best.score) best = { e, nb, score };
             }
           });
-          if (!best || best.score >= 2) continue;
+          if (!best || best.score >= 2) {
+            // A rest was lost beside another one: that one lasts longer, if
+            // what follows then stands better under or over the other hand.
+            const rests = l.filter(e => e.type === 'rest'), lack = T - end(l);
+            const other = [...hands.values()].find(o => near(end(o), T));
+            if (rests.length !== 1 || lack < 0) continue;
+            const from = l.indexOf(rests[0]), values = l.map(inBar), at = l.map(e => e.off);
+            const off = ta => apart(l, values, ta, other, other.map(e => e.off), T);
+            other.sort((a, b) => a.off - b.off);
+            if (off(at.map((v, i) => (i > from ? v + lack : v))) > off(at) - 1e-9) continue;
+            best = { e: rests[0], nb: inBar(rests[0]) + lack };
+          }
           setBeats(best.e, best.nb);
           let u = l[0].off;
           for (const e of l) { e.off = u; u += inBar(e); }
@@ -3280,10 +3324,14 @@
       // No bar lasts longer than its time signature says: a value was read
       // too long in both hands, or a gap was left between two notes.
       const T = (ext.bars && timeToBeats(bars[m].time)) || sig;
-      if (T && Math.min(...[...hands.values()].map(end)) > T + 1e-6 && fitBar([...hands.values()], T)) fixed++;
+      if (T && Math.min(...[...hands.values()].map(end)) > T + 1e-6 && fitBar([...hands.values()], T, [...hands.keys()].map(k => held.get(k)))) fixed++;
       bars[m].len = Math.max(...[...hands.values()].map(end));
       for (const e of list) e.bar = m;
+      const still = new Map([...held].map(([k, v]) => [k, v - bars[m].len]));
+      for (const [k, l] of hands) for (const e of l) still.set(k, Math.max(still.get(k) || 0, e.off + e.beats - bars[m].len));
+      held = new Map([...still].filter(([, v]) => v > 1e-6));
     }
+    res.events = res.events.filter(e => !e.gone);
     // A bar too short for its time signature lacks a rest or a note; the
     // beat goes on all the same. Not where a part begins or ends: there a
     // short bar is a pickup or the bar that makes up for one.
@@ -3475,7 +3523,7 @@
     res.warnings = (res.warnings || []).concat(res.orderProblems || []);
   }
 
-  const api = { recognize, rgbaToGray, noteName, combine, mergeExternal, repairExternal, externalShifted, timeToBeats, pickTempo };
+  const api = { recognize, rgbaToGray, noteName, pack, unpack, combine, mergeExternal, repairExternal, externalShifted, timeToBeats, pickTempo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.OMR = api;
 })(typeof window !== 'undefined' ? window : this);

@@ -31,6 +31,20 @@ test('the demo score reads exactly', () => {
   assert.deepStrictEqual(notes.slice(0, 6).map(e => e.name), ['D4', 'G4', 'G4', 'A4', 'B4', 'B4']);
 });
 
+test('a reading sent as JSON joins the AI reader as before', () => {
+  const img = readPng(path.join(__dirname, '..', 'demo-piano.png'));
+  const page = OMR.recognize(img.rgba, img.width, img.height);
+  const sent = JSON.parse(OMR.pack(page));
+  // The picture that was read was half the size of the one shown.
+  const local = OMR.unpack(sent, 0.5), a = page.toImage(100, 200), b = local.toImage(100, 200), back = local.fromImage(b.x, b.y);
+  assert.ok(Math.abs(b.x - 2 * a.x) < 0.1 && Math.abs(b.y - 2 * a.y) < 0.1 && Math.abs(back.x - 100) < 0.01);
+  const answer = { staves: [{ hand: 'right', clef: 'treble', time: '4/4' }, { hand: 'left', clef: 'bass', time: '4/4' }], events: page.events.filter(e => e.type === 'note').map(e => ({ ...e, ...page.toImage(e.x, e.y), pitches: e.pitches.map(p => ({ midi: p.midi, name: p.name })) })), words: [], dynamics: [] };
+  const joined = OMR.combine(OMR.unpack(sent), answer), before = OMR.combine(page, answer);
+  assert.deepStrictEqual(joined.events.map(e => [e.staff, e.start, e.name]), before.events.map(e => [e.staff, e.start, e.name]));
+  // Without a reading of the page the notes are still there.
+  assert.strictEqual(OMR.combine(OMR.unpack(null), answer).events.length, answer.events.length);
+});
+
 test('a blank page reports no staff', () => {
   const w = 400, h = 200;
   const res = OMR.recognize(new Uint8Array(w * h).fill(255), w, h);

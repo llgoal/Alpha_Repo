@@ -28,10 +28,10 @@ if [ -z "$PY" ]; then
 fi
 echo "Using $PY ($("$PY" --version))"
 
-# 2. homr and its models (about 300 MB).
+# 2. homr and its models (about 300 MB), and V8 for the app's own reader.
 if [ ! -x "$VENV/bin/python" ]; then "$PY" -m venv "$VENV"; fi
 "$VENV/bin/pip" install --upgrade --quiet pip
-"$VENV/bin/pip" install --quiet "homr[cpu]==0.7.1"
+"$VENV/bin/pip" install --quiet "homr[cpu]==0.7.1" "mini-racer==0.14.1"
 echo "Downloading the homr models (first time only)…"
 "$VENV/bin/homr" --init >/dev/null
 

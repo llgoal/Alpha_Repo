@@ -5,7 +5,9 @@
 GET  /                  the app (index.html and its files)
 GET  /api/health        {"ok": true, "engine": "homr"}  (needs the key)
 POST /api/login         {"pin": "12345678"} -> {"ok": true, "key": ...}
-POST /api/recognize     body = the image (PNG/JPEG); returns the result JSON
+POST /api/recognize     body = the image (PNG/JPEG); returns the result JSON:
+                        homr's notes, the words (OCR), and "page", what the
+                        app's own reader finds (staves, hairpins, segno)
 
 The key is made on first start and kept in ~/.scorelens/key. The app sends
 it in the X-ScoreLens-Key header. A new phone or computer types the 8-digit
@@ -28,6 +30,8 @@ import sys
 import tempfile
 import threading
 import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from http.cookies import SimpleCookie
@@ -35,6 +39,7 @@ from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import musicxml_events  # noqa: E402
+import page_reader  # noqa: E402
 import score_text  # noqa: E402
 import tempo_text  # noqa: E402
 
@@ -45,6 +50,10 @@ COOKIE = 'scorelens_key'
 COOKIE_DAYS = 400  # the longest a browser keeps a cookie
 HOMR = shutil.which('homr') or str(Path(sys.executable).parent / 'homr')
 LOCK = threading.Lock()  # one page at a time: homr uses every core
+# The last answers by the picture's hash. A phone that loses the connection
+# while it waits (locked, another app opened) asks again and gets it at once.
+ANSWERS = OrderedDict()
+ANSWERS_KEPT = 8
 
 
 def load_key():
@@ -159,26 +168,54 @@ def read_words(img):
         return None, []
 
 
+def read_page(img):
+    """(page, problem): what page_reader finds on the picture. Without it the
+    notes are still right, but hairpins and the places of the words are
+    missing, so the app is told why."""
+    try:
+        return page_reader.read_page(img), None
+    except page_reader.NotInstalled:
+        return None, 'run music-sheet-player/server/install-mac.sh once on the computer'
+    except Exception as e:  # noqa: BLE001  (the notes matter more)
+        print('page reader failed: %s' % e, flush=True)
+        return None, 'the page reader failed, see ~/.scorelens/server.log'
+
+
 def recognize(data, suffix):
+    """The answer for one picture, from the last ones when it was just read."""
+    key = hashlib.sha1(data).hexdigest()
+    with LOCK:
+        if key not in ANSWERS:
+            ANSWERS[key] = read_score(data, suffix)
+            while len(ANSWERS) > ANSWERS_KEPT:
+                ANSWERS.popitem(last=False)
+        ANSWERS.move_to_end(key)
+        return dict(ANSWERS[key])
+
+
+def read_score(data, suffix):
     global HOMR_RUN
-    with tempfile.TemporaryDirectory(prefix='scorelens-') as tmp:
+    with tempfile.TemporaryDirectory(prefix='scorelens-') as tmp, ThreadPoolExecutor(1) as pool:
         img = Path(tmp) / ('page' + suffix)
         img.write_bytes(data)
         t0 = time.time()
-        with LOCK:
-            if HOMR_RUN is None:
-                HOMR_RUN = Homr()
-            try:
-                xml = HOMR_RUN(img)
-            except Exception as e:  # noqa: BLE001
-                raise RuntimeError('homr could not read the page: %s' % e)
-            tempo, words = read_words(img) if xml.exists() else (None, [])
+        page = pool.submit(read_page, img)  # beside homr, on one core
+        if HOMR_RUN is None:
+            HOMR_RUN = Homr()
+        try:
+            xml = HOMR_RUN(img)
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError('homr could not read the page: %s' % e)
         if not xml.exists():
             raise RuntimeError('homr found no music on the page')
+        tempo, words = read_words(img)
         result = musicxml_events.to_result(xml.read_text(encoding='utf-8'))
         if tempo:
             result['tempo'] = tempo
         result['words'] = words
+        result['page'], problem = page.result()
+        if problem:
+            result['pageProblem'] = problem
         result['seconds'] = round(time.time() - t0, 1)
         return result
 

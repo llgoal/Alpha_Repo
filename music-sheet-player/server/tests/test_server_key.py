@@ -73,6 +73,37 @@ class ServerKey(unittest.TestCase):
         for path in ('/', '/player.js', '/player.js?v=00000000', '/player.js?v=%s&copy=1' % sha, '/none.js?v=' + sha):
             self.assertEqual(self.get(path).getheader('Cache-Control'), 'no-cache', path)
 
+    def test_a_picture_asked_for_again_is_not_read_again(self):
+        reads = []
+        read, server.read_score = server.read_score, lambda data, suffix: reads.append(data) or {'events': [], 'n': len(reads)}
+        try:
+            server.ANSWERS.clear()
+            ask = lambda body: self.get('/api/recognize', {'X-ScoreLens-Key': KEY, 'Content-Type': 'image/jpeg'}, 'POST', body).status
+            self.assertEqual([ask(b'one'), ask(b'two'), ask(b'one')], [200, 200, 200])
+            self.assertEqual(reads, [b'one', b'two'])
+            for i in range(20):
+                ask(b'%d' % i)
+            self.assertLessEqual(len(server.ANSWERS), server.ANSWERS_KEPT)
+        finally:
+            server.read_score = read
+            server.ANSWERS.clear()
+
+    def test_without_the_page_reader_the_app_is_told(self):
+        read = server.page_reader.read_page
+        try:
+            def fail(e):
+                def run(img):
+                    raise e
+                return run
+            server.page_reader.read_page = fail(server.page_reader.NotInstalled())
+            page, problem = server.read_page('x.png')
+            self.assertIsNone(page)
+            self.assertIn('install-mac.sh', problem)
+            server.page_reader.read_page = fail(RuntimeError('crash'))
+            self.assertIsNone(server.read_page('x.png')[0])
+        finally:
+            server.page_reader.read_page = read
+
     def test_many_connections_may_wait(self):
         # Python's default of 5 lost files of the page while homr was busy.
         self.assertGreaterEqual(server.Server.request_queue_size, 64)
