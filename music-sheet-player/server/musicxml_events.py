@@ -50,6 +50,12 @@ def _signs(note):
     return signs, starts, stops
 
 
+def _step(note):
+    """The written note without its accidental, counted in steps (C0 is 0,
+    D0 is 1, C1 is 7): where it stands on the staff."""
+    return int(note.findtext('pitch/octave') or 4) * 7 + 'CDEFGAB'.find(note.findtext('pitch/step') or 'C')
+
+
 def _pitch(note):
     step = note.findtext('pitch/step')
     octave = int(note.findtext('pitch/octave') or 4)
@@ -143,7 +149,7 @@ def parse(xml_text):
                     'pos': pos,
                 }
                 if not n['rest']:
-                    n['midi'] = _pitch(el)
+                    n['midi'], n['step'] = _pitch(el), _step(el)
                 n['signs'], n['slur_start'], n['slur_stop'] = _signs(el)
                 if dyn and not n['hidden']:
                     n['dyn'], dyn = dyn, None
@@ -267,7 +273,7 @@ def to_result(xml_text, width=None, height=None):
                 _add_signs(ev, n)
                 events.append(ev)
                 continue
-            p = {'midi': n['midi'], 'name': note_name(n['midi']), 'tied': n['tie_stop'], 'tie_start': n['tie_start']}
+            p = {'midi': n['midi'], 'name': note_name(n['midi']), 'step': n['step'], 'tied': n['tie_stop'], 'tie_start': n['tie_start']}
             if n['pos']:
                 p['x'], p['y'] = n['pos']
             k = (staff, n['voice'], n['onset'])

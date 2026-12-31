@@ -167,6 +167,73 @@ test('a bar read too long is made to fit its time signature', () => {
   assert.strictEqual(res.events.filter(e => e.measure === 1 && e.staff === 1).pop().off, 1.25);
 });
 
+// One bar of 4/4 as the AI reader gives it: [start, beats, midi numbers].
+const oneBar = (right, left) => OMR.repairExternal({
+  staves: [{ hand: 'right', time: '4/4' }, { hand: 'left', time: '4/4' }], bars: [{ len: 4, time: '4/4', startRepeat: false, endRepeat: false }],
+  events: [right, left].flatMap((hand, staff) => hand.map(([start, beats, ...midi]) => ({ type: midi.length ? 'note' : 'rest', hand: staff ? 'left' : 'right', staff, measure: 0, start, beats,
+    pitches: midi.length ? midi.map(m => ({ midi: m, name: OMR.noteName(m) })) : undefined })))
+});
+const handOf = (res, staff) => res.events.filter(e => e.staff === staff).map(e => [e.start, e.beats].map(v => Math.round(v * 100) / 100));
+
+test('a quarter under a long note, read as long, does not make the bar longer', () => {
+  const third = 1 / 3;
+  // The quarter A lasts as long as the chord above it, and the triplet
+  // under the chord comes two beats late in both hands.
+  const res = oneBar(
+    [[0, 3, 52, 64], [0, 3, 57], [3, third, 57], [3 + third, third, 57], [3 + 2 * third, third, 57], [4, 1, 57], [5, 1, 45, 57]],
+    [[0, 1, 38], [3, third, 38], [3 + third, third, 38], [3 + 2 * third, third, 38], [4, 1, 38], [5, 1]]);
+  assert.deepStrictEqual(res.bars.map(b => b.len), [4]);
+  assert.deepStrictEqual(handOf(res, 0).map(e => e[0]), [0, 0, 1, 1.33, 1.67, 2, 3]);
+  assert.deepStrictEqual(handOf(res, 1), [[0, 1], [1, 0.33], [1.33, 0.33], [1.67, 0.33], [2, 1], [3, 1]]);
+  // A run under a whole note that starts late: the right hand waits for it.
+  const run = oneBar(
+    [[0, 3, 62, 74], [5.5, 1, 52, 64]],
+    [[0, 1], [0, 4, 31, 43], [1, 0.5], [4, 0.25, 31], [4.25, 0.25, 31], [4.5, 0.5, 31], [5, 0.25, 31], [5.25, 0.25, 31], [5.5, 0.5, 28], [6, 0.5, 28]]);
+  assert.deepStrictEqual(run.bars.map(b => b.len), [4]);
+  assert.deepStrictEqual(handOf(run, 0), [[0, 3], [3, 1]]);
+  assert.deepStrictEqual(handOf(run, 1).map(e => e[0]), [0, 0, 1, 1.5, 1.75, 2, 2.5, 2.75, 3, 3.5]);
+});
+
+test('three to a beat are thirds, also with a rest between', () => {
+  const third = 1 / 3, values = [third, third, third, 0.5, third, third, third, third, third, 0.5, third, third];
+  let t = 0;
+  const right = values.map((v, i) => { const e = [t, v, ...(i === 4 || i === 10 ? [] : [74])]; t += v; return e; });
+  const res = oneBar(right, [[0, 1, 31], [1, 0.5, 55], [1.5, 0.5], [2 + 1 / 6, 1, 31], [3 + 1 / 6, 0.5, 55], [3 + 2 / 3, 0.5]]);
+  assert.deepStrictEqual(res.bars.map(b => b.len), [4]);
+  assert.deepStrictEqual(handOf(res, 0).map(e => e[0]), [0, 0.33, 0.67, 1, 1.33, 1.67, 2, 2.33, 2.67, 3, 3.33, 3.67]);
+  assert.deepStrictEqual(handOf(res, 1).map(e => e[0]), [0, 1, 1.5, 2, 3, 3.5]);
+  // An eighth, two sixteenths and an eighth of a triplet stay as they are.
+  const plain = [[0, third, 60], [third, third, 62], [2 * third, 1 / 6, 64], [2.5 * third, 1 / 6, 65], [1, 3, 67]];
+  assert.deepStrictEqual(handOf(oneBar(plain, [[0, 4, 48]]), 0), plain.map(e => e.slice(0, 2).map(v => Math.round(v * 100) / 100)));
+});
+
+test('a rest too many, a note read twice and a lost rest are put right', () => {
+  const ev = (measure, staff, off, beats, name, x, extra) => Object.assign({ type: name ? 'note' : 'rest', hand: staff ? 'left' : 'right', staff, measure, off, start: 0, beats, x, y: 0, name, pitches: name ? [{ midi: 60, name }] : undefined }, extra);
+  const bar = { len: 2, time: '2/4', startRepeat: false, endRepeat: false };
+  const res = OMR.repairExternal({
+    staves: [{ hand: 'right', time: '2/4' }, { hand: 'left', time: '2/4' }], bars: [bar, bar, bar],
+    events: [
+      // The right hand lost an eighth rest beside the dotted one; its last
+      // chord is tied into the next bar.
+      ev(0, 0, 0, 0.5, 'A4', 100), ev(0, 0, 0.5, 0.75, null, 120), ev(0, 0, 1.25, 1, 'C5', 180, { written: 0.25 }),
+      ev(0, 1, 0, 0.5, 'F3', 100), ev(0, 1, 0.5, 0.5, null, 120), ev(0, 1, 1, 1, null, 150),
+      // One rest too many in the left hand, a gap for it in the right.
+      ev(1, 0, 0.75, 1, 'F4', 253), ev(1, 0, 2, 0.75, 'E4', 310, { written: 0.25 }),
+      ev(1, 1, 0, 0.5, 'F3', 224), ev(1, 1, 0.5, 0.5, null, 252), ev(1, 1, 1, 0.5, 'D3', 281), ev(1, 1, 1.5, 0.5, null, 295), ev(1, 1, 2, 0.5, null, 310),
+      // The second D5 is there twice.
+      ...['D4', 'D4', 'F#4', 'A4', 'D5', 'D5', 'D5', 'F#5', 'A5'].map((n, i) => ev(2, 0, i / 4, 0.25, n, [331, 350, 364, 377, 391, 399, 405, 418, 432][i])),
+      ...['D3', 'D3', 'F#3', 'A3', 'D4', 'D4', 'F#4', 'A4'].map((n, i) => ev(2, 1, (i + (i > 3)) / 4, 0.25, n, [336, 350, 364, 377, 387, 404, 418, 432][i]))
+    ]
+  });
+  assert.deepStrictEqual(res.bars.map(b => b.len), [2, 2, 2]);
+  const at = (m, s) => res.events.filter(e => e.measure === m && e.staff === s).map(e => (e.name || 'r') + '@' + e.off).join(' ');
+  assert.strictEqual(at(0, 0), 'A4@0 r@0.5 C5@1.75');
+  assert.strictEqual(at(1, 0), 'F4@0.75 E4@1.75');
+  assert.strictEqual(at(1, 1), 'F3@0 r@0.5 D3@1 r@1.5');
+  assert.strictEqual(at(2, 0), 'D4@0 D4@0.25 F#4@0.5 A4@0.75 D5@1 D5@1.25 F#5@1.5 A5@1.75');
+  assert.deepStrictEqual(res.events.filter(e => e.measure === 2 && e.name === 'D5').map(e => e.x), [391, 405]);
+});
+
 test('strong and weak beats follow the time signature', () => {
   const beats = (time, step, len) => { const m = Expression.metre(time); const out = []; for (let b = 0; b < len; b += step) out.push(Expression.weightAt(m, b)[0]); return out.join(''); };
   assert.strictEqual(beats('4/4', 1, 4), 'swmw');
@@ -215,6 +282,13 @@ test('staccato is short, not louder; accent is louder, not shorter', () => {
   // Shorter still, detached under a slur, held for its full length.
   const q = play(1, { '0.0': { art: ['staccatissimo'] }, '0.1': { art: ['staccato'], slurStart: true }, '0.2': { slurStop: true }, '0.3': { art: ['tenuto'] } }).notes;
   assert.ok(q[0].len < p[1].len && q[1].len > p[1].len && q[3].len === 1);
+});
+
+test('in a fast piece dots and wedges still leave a note time to sound', () => {
+  const p = Expression.perform(piece(1, { '0.0': { art: ['staccatissimo'] }, '0.1': { art: ['staccato'] } }), { spb: 0.22 }).notes;
+  near(p[0].len, 0.12); near(p[1].len, 0.16);
+  const fast = Expression.perform(piece(1, { '0.0': { art: ['staccatissimo'] } }), { spb: 0.1 }).notes;
+  near(fast[0].len, 0.09); // never into the next note
 });
 
 test('dynamics and hairpins shape the loudness', () => {

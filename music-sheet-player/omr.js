@@ -443,7 +443,9 @@
       // whole pixels, unevenly spaced: the staves found give the space better
       // than single gaps do.
       const pale = binarize(gray, w, h, lean + 0.3);
-      const m = staffMetrics(pale, w, h);
+      let m = staffMetrics(pale, w, h);
+      // (In a dark corner the grain of the paper counts as ink then.)
+      if (Math.abs(m.space - metrics.space) > 0.25 * metrics.space) m = metrics;
       staves = findStaves(pale, w, h, m.space, Math.max(1, m.thickness));
       if (staves.length) {
         const spaces = staves.map(st => (st.lines[4] - st.lines[0]) / 4).sort((a, b) => a - b);
@@ -516,6 +518,11 @@
     for (const e of result.events) for (const p of e.pitches || []) delete p.head;
     // A time signature read as numbers must agree with the bars' contents.
     for (const st of result.staves) if (/^\d+\/\d+$/.test(st.time || '') && Math.abs(timeToBeats(st.time) - result.barLength) > 1e-6) st.time = 'digits';
+    return addMaps(result);
+  }
+
+  function addMaps(result) {
+    const { width: w, height: h, scale, skew } = result;
     // Map coordinates back to the input image.
     result.toImage = (x, y) => {
       const cx = w / 2, cy = h / 2;
@@ -533,6 +540,20 @@
       return { x: Math.cos(a) * dx + Math.sin(a) * dy + cx, y: -Math.sin(a) * dx + Math.cos(a) * dy + cy };
     };
     return result;
+  }
+
+  // The page is read on the computer (server/page_reader.py) and joined with
+  // the AI reader's answer in the browser. pack: a reading as JSON.
+  function pack(result) {
+    return JSON.stringify(result, (k, v) => (k === 'debug' ? undefined : typeof v === 'number' ? Math.round(v * 1e5) / 1e5 : v));
+  }
+  // unpack: the reading again. f: the size of the picture that was read
+  // against the one shown. Without a reading of the page: an empty one.
+  function unpack(page, f = 1) {
+    if (!page || !page.staves || !page.staves.length) return { staves: [], systems: [], events: [], marks: [], warnings: [], space: 20 * f, scale: f };
+    const local = JSON.parse(JSON.stringify(page));
+    local.scale *= f;
+    return addMaps(local);
   }
 
   function integral(bin, w, h) {
@@ -903,7 +924,14 @@
       delete staff.guides;
       staff.space = D;
     }
-    return staves.filter(st => st.right - st.left > 6 * D);
+    // The ledger lines of a run of high or low notes look like a short staff
+    // that goes on where a real one ends. Real staves keep more distance.
+    const ledgers = st => staves.some(o => {
+      if (st.right - st.left > 0.6 * (o.right - o.left) || st.left < o.left - 2 * D || st.right > o.right + 2 * D) return false;
+      const x = Math.round((st.left + st.right) / 2);
+      return Math.max(st.lineY[0][x], o.lineY[0][x]) - Math.min(st.lineY[4][x], o.lineY[4][x]) < 2 * D;
+    });
+    return staves.filter(st => st.right - st.left > 6 * D && !ledgers(st));
   }
 
 
@@ -2655,6 +2683,21 @@
         if (joined[i] || (i > 0 && joined[i - 1]) || (i + 2 < n && joined[i + 1])) continue;
         if (described[i].clef === 'treble' && described[i + 1].clef === 'bass' && gapOf(i) > 0 && gapOf(i) <= 1.25 * maxGap) joined[i] = true;
       }
+      // On a page of pairs, an even number of staves left over in a row are
+      // pairs as well, whatever their clefs were read as: the two of a pair
+      // stand closer together than two systems do.
+      for (let i = 0; i < n; i++) {
+        let end = i;
+        while (end < n && !joined[end] && !(end > 0 && joined[end - 1])) end++;
+        const pairs = [];
+        for (let k = i; k < end; k += 2) pairs.push(k);
+        const apart = [];
+        for (let k = i - 1; k < end; k += 2) if (k >= 0 && k + 1 < n) apart.push(gapOf(k));
+        if (end > i && (end - i) % 2 === 0 && pairGaps.length > 1 && pairs.every(k => gapOf(k) > 0 && gapOf(k) <= 1.25 * maxGap && apart.every(g => g > gapOf(k)))) {
+          for (const k of pairs) joined[k] = true;
+        }
+        i = end;
+      }
     }
     const systems = [];
     for (let i = 0; i < n; i++) {
@@ -3176,47 +3219,107 @@
     return shifted;
   }
 
+  // How well two hands agree in a bar of T beats: where the events la stand
+  // on the page says when they sound among lb. ta, tb: when they do; va:
+  // their values.
+  function apart(la, va, ta, lb, tb, T) {
+    let sum = 0;
+    la.forEach((e, i) => {
+      if (e.x == null || !va[i]) return;
+      const k = lb.findIndex(o => o.x != null && o.x >= e.x);
+      const at = k < 0 ? T : k === 0 || Math.abs(lb[k].x - e.x) < 1e-6 ? tb[k] : tb[k - 1] + (tb[k] - tb[k - 1]) * (e.x - lb[k - 1].x) / Math.max(1, lb[k].x - lb[k - 1].x);
+      sum += Math.abs(ta[i] - at);
+    });
+    return sum;
+  }
+
   // Makes every hand of an overlong bar last T beats: closes the gaps
   // between its notes and, where that is not enough, corrects one value,
   // the one that keeps notes printed above each other together. Changes
   // nothing and returns false when a hand can't be made to fit.
-  function fitBar(hands, T) {
+  // Where that is not enough either, one event is taken out that is not
+  // printed: a rest too many, or a note read twice. lead: how long a note of
+  // the bar before is still held in each hand.
+  function fitBar(hands, T, lead = []) {
     const near = (a, b) => Math.abs(a - b) < 1e-6;
+    const same = (a, b) => a && b && a.type === 'note' && b.type === 'note' && a.name === b.name;
     const plans = [];
-    for (const l of hands) {
+    for (const [h, l] of hands.entries()) {
       l.sort((a, b) => a.off - b.off);
+      const from = lead[h] && l[0].off > lead[h] - 1e-6 ? lead[h] : 0;
       // One voice only: no note begins before the one before it ends.
       for (let i = 1; i < l.length; i++) if (l[i].off < l[i - 1].off + inBar(l[i - 1]) - 1e-6) return false;
       const values = l.map(inBar), options = [];
-      const add = v => { if (near(v.reduce((a, b) => a + b, 0), T)) options.push(v); };
+      const add = v => { if (near(v.reduce((a, b) => a + b, from), T)) options.push(v); };
+      const change = (i, f) => add(values.map((v, k) => (k === i ? v * f : v)));
       add(values);
-      if (!options.length) l.forEach((e, i) => { for (const f of [0.5, 2 / 3, 0.75, 1 / 3]) add(values.map((v, k) => (k === i ? v * f : v))); });
+      if (!options.length) l.forEach((e, i) => { for (const f of [0.5, 2 / 3, 0.75, 1 / 3]) change(i, f); });
+      // (A value of 0: the event goes.)
+      if (!options.length) l.forEach((e, i) => { if (e.type === 'rest' || same(e, l[i - 1]) || same(e, l[i + 1])) change(i, 0); });
       if (!options.length) return false;
-      plans.push({ l, options });
+      plans.push({ l, options, from });
     }
-    const onsets = v => { let t = 0; return v.map(b => { const at = t; t += b; return at; }); };
-    // How well two hands agree: where one stands on the page says when it
-    // sounds in the other.
-    const apart = (la, ta, lb, tb) => {
-      let sum = 0;
-      la.forEach((e, i) => {
-        if (e.x == null) return;
-        const k = lb.findIndex(o => o.x != null && o.x >= e.x);
-        const at = k < 0 ? T : k === 0 || near(lb[k].x, e.x) ? tb[k] : tb[k - 1] + (tb[k] - tb[k - 1]) * (e.x - lb[k - 1].x) / Math.max(1, lb[k].x - lb[k - 1].x);
-        sum += Math.abs(ta[i] - at);
-      });
-      return sum;
-    };
+    const onsets = (v, p) => { let t = p.from; return v.map(b => { const at = t; t += b; return at; }); };
     plans.sort((a, b) => a.options.length - b.options.length);
     const ref = plans[0];
-    const refOn = onsets(ref.options[0]);
+    const refOn = onsets(ref.options[0], ref);
     for (const p of plans) {
-      const best = p === ref ? p.options[0] : p.options.reduce((a, v) => (apart(p.l, onsets(v), ref.l, refOn) < apart(p.l, onsets(a), ref.l, refOn) ? v : a), p.options[0]);
-      const at = onsets(best);
+      const off = v => apart(p.l, v, onsets(v, p), ref.l, refOn, T);
+      const best = p === ref ? p.options[0] : p.options.reduce((a, v) => (off(v) < off(a) - 1e-9 ? v : a), p.options[0]);
+      const at = onsets(best, p);
       p.l.forEach((e, i) => {
+        e.gone = !best[i];
         if (e.written != null) { e.beats += best[i] - e.written; e.written = best[i]; } else e.beats = best[i];
         e.off = at[i];
       });
+      p.l.splice(0, p.l.length, ...p.l.filter(e => !e.gone));
+    }
+    return true;
+  }
+
+  // Three to a beat: one of the three read as a sixteenth of a triplet or as
+  // a plain eighth is a third of the beat like the two others, if the hand's
+  // bar then lasts just T.
+  function evenTriplets(l, T) {
+    const near = (a, b) => Math.abs(a - b) < 1e-6;
+    l.sort((a, b) => a.off - b.off);
+    for (let i = 0, t = 0; i < l.length; t += inBar(l[i++])) if (!near(l[i].off, t)) return false;
+    const values = l.map(inBar);
+    let t = 0, changed = false;
+    for (let i = 0; i < l.length;) {
+      const three = values.slice(i, i + 3), odd = three.findIndex(v => !near(v, 1 / 3));
+      if (near(t, Math.round(t)) && three.length === 3 && odd >= 0 && (near(three[odd], 1 / 6) || near(three[odd], 1 / 2)) &&
+        three.every((v, k) => k === odd || near(v, 1 / 3))) { values[i + odd] = 1 / 3; changed = true; t += 1; i += 3; }
+      else t += values[i++];
+    }
+    if (!changed || !near(t, T)) return false;
+    t = 0;
+    l.forEach((e, i) => {
+      if (e.written != null) { e.beats += values[i] - e.written; e.written = values[i]; } else e.beats = values[i];
+      e.off = t;
+      t += values[i];
+    });
+    return true;
+  }
+
+  // An overlong bar with two voices in a hand: the other reader counts a
+  // quarter under a half note as a half as well, and all that comes after is
+  // late. What sounds with it ends in time, which leaves a hole of just the
+  // length that is too much, in which nothing begins: the hole goes, and so
+  // does what the short note got too much.
+  function closeHole(hands, T) {
+    const all = hands.flat(), near = (a, b) => Math.abs(a - b) < 1e-6;
+    const ends = e => e.off + inBar(e);
+    const extra = Math.max(...all.map(ends)) - T;
+    if (extra < 1e-6) return false;
+    const at = [...new Set(all.map(e => e.off))].sort((a, b) => a - b).find(t => t > extra - 1e-6 &&
+      all.some(e => near(ends(e), t - extra)) && !all.some(e => e.off > t - extra - 1e-6 && e.off < t - 1e-6));
+    if (at == null) return false;
+    const beats = (e, v) => { if (e.written != null) { e.beats += v - e.written; e.written = v; } else e.beats = v; };
+    for (const e of all) {
+      if (e.off > at - 1e-6) e.off -= extra;
+      else if (near(ends(e), at) && all.some(o => o !== e && o.staff === e.staff && near(o.off, e.off) && ends(o) > at + 1e-6)) beats(e, inBar(e) - extra);
+      if (ends(e) > T + 1e-6) beats(e, T - e.off);
     }
     return true;
   }
@@ -3244,11 +3347,15 @@
     const sig = timeToBeats(((ext.staves || []).find(s => s.time) || {}).time);
     const setBeats = (e, v) => { if (e.written != null) { e.beats += v - e.written; e.written = v; } else e.beats = v; };
     let fixed = 0;
+    let held = new Map(); // staff -> how long a note of the bar before goes on
     for (const m of ids) {
       const list = byM.get(m);
       const hands = new Map();
       for (const e of list) { const k = e.staff; if (!hands.has(k)) hands.set(k, []); hands.get(k).push(e); }
       const end = l => Math.max(...l.map(e => e.off + inBar(e)));
+      const lasts = (ext.bars && timeToBeats(bars[m].time)) || sig;
+      const evened = lasts ? [...hands.values()].filter(l => evenTriplets(l, lasts)).length : 0;
+      if (evened) fixed++;
       const ends = [...hands.values()].map(end);
       if (sig && !ends.every(v => near(v, ends[0]))) {
         const T = ends.some(v => near(v, sig)) ? sig : null;
@@ -3270,7 +3377,18 @@
               if (!best || score < best.score) best = { e, nb, score };
             }
           });
-          if (!best || best.score >= 2) continue;
+          if (!best || best.score >= 2) {
+            // A rest was lost beside another one: that one lasts longer, if
+            // what follows then stands better under or over the other hand.
+            const rests = l.filter(e => e.type === 'rest'), lack = T - end(l);
+            const other = [...hands.values()].find(o => near(end(o), T));
+            if (rests.length !== 1 || lack < 0) continue;
+            const from = l.indexOf(rests[0]), values = l.map(inBar), at = l.map(e => e.off);
+            const off = ta => apart(l, values, ta, other, other.map(e => e.off), T);
+            other.sort((a, b) => a.off - b.off);
+            if (off(at.map((v, i) => (i > from ? v + lack : v))) > off(at) - 1e-9) continue;
+            best = { e: rests[0], nb: inBar(rests[0]) + lack };
+          }
           setBeats(best.e, best.nb);
           let u = l[0].off;
           for (const e of l) { e.off = u; u += inBar(e); }
@@ -3279,11 +3397,18 @@
       }
       // No bar lasts longer than its time signature says: a value was read
       // too long in both hands, or a gap was left between two notes.
-      const T = (ext.bars && timeToBeats(bars[m].time)) || sig;
-      if (T && Math.min(...[...hands.values()].map(end)) > T + 1e-6 && fitBar([...hands.values()], T)) fixed++;
+      const late = [...hands.values()].map(end);
+      if (lasts && (evened ? Math.max(...late) : Math.min(...late)) > lasts + 1e-6) {
+        const lines = [...hands.values()];
+        if ((fitBar(lines, lasts, [...hands.keys()].map(k => held.get(k))) || closeHole(lines, lasts)) && !evened) fixed++;
+      }
       bars[m].len = Math.max(...[...hands.values()].map(end));
       for (const e of list) e.bar = m;
+      const still = new Map([...held].map(([k, v]) => [k, v - bars[m].len]));
+      for (const [k, l] of hands) for (const e of l) still.set(k, Math.max(still.get(k) || 0, e.off + e.beats - bars[m].len));
+      held = new Map([...still].filter(([, v]) => v > 1e-6));
     }
+    res.events = res.events.filter(e => !e.gone);
     // A bar too short for its time signature lacks a rest or a note; the
     // beat goes on all the same. Not where a part begins or ends: there a
     // short bar is a pickup or the bar that makes up for one.
@@ -3312,6 +3437,16 @@
     return res;
   }
 
+  // Where a staff is, in the coordinates toImage gives.
+  function staffInPicture(s, toImage) {
+    return {
+      left: toImage(s.left, s.lines[0][0]).x, right: toImage(s.right, s.lines[0][1]).x,
+      headerEnd: s.headerEnd ? toImage(s.headerEnd, s.lines[2][0]).x : undefined,
+      bars: (s.bars || []).map(x => toImage(x, s.lines[2][0]).x),
+      lines: s.lines.map(([yl, yr]) => [toImage(s.left, yl).y, toImage(s.right, yr).y])
+    };
+  }
+
   // The other reader's result in its own timing, drawn over the staves found
   // here. Everything is put in image coordinates; each note goes to the
   // nearest staff of its hand.
@@ -3328,18 +3463,11 @@
       const handOfClef = {};
       for (const t of srv.staves || []) if (t.hand && t.clef) handOfClef[t.clef] = handOfClef[t.clef] && handOfClef[t.clef] !== t.hand ? 'both' : t.hand;
       res.staves = local.staves.map(s => {
-        const a = local.toImage(s.left, s.lines[0][0]), b = local.toImage(s.right, s.lines[0][1]);
         const guess = handOfClef[s.clef];
         const hand = s.hand || (guess === 'right' || guess === 'left' ? guess : null);
         // Clef, key and time as the AI reader read them.
         const es = (srv.staves || []).find(t => hand && t.hand === hand) || ((srv.staves || []).length === 1 ? srv.staves[0] : null);
-        return Object.assign({}, s, es ? { clef: es.clef || s.clef, key: es.key || s.key, time: es.time || s.time } : {}, {
-          hand,
-          left: a.x, right: b.x,
-          headerEnd: s.headerEnd ? local.toImage(s.headerEnd, s.lines[2][0]).x : undefined,
-          bars: (s.bars || []).map(x => local.toImage(x, s.lines[2][0]).x),
-          lines: s.lines.map(([yl, yr]) => [local.toImage(s.left, yl).y, local.toImage(s.right, yr).y])
-        });
+        return Object.assign({}, s, es ? { clef: es.clef || s.clef, key: es.key || s.key, time: es.time || s.time } : {}, { hand }, staffInPicture(s, local.toImage));
       });
       // Neighbouring unpaired staves that now read right hand over left
       // hand are one piano system.
@@ -3382,9 +3510,10 @@
     });
   }
 
-  // The reading of both together: its notes, with what this page's reading
-  // knows better. f: the size of the picture it read against this page.
-  function combine(local, answer, f = 1) {
+  // The notes of both readings of one page: the other reader's, with what
+  // this page's reading knows better. f: the size of the picture it read
+  // against this page. The marks are still to be added.
+  function combineNotes(local, answer, f) {
     const srv = scalePositions(answer, f);
     // Usually its own bars, repeats and endings are right and are kept
     // (with misread note values put right). When its hands drift into
@@ -3394,8 +3523,103 @@
     const own = merged ? null : repairExternal(srv);
     const res = merged || placeExternal(local, own);
     res.fixedBars = merged ? merged.filledBars : own.fixedValues;
+    return { res, srv };
+  }
+
+  // The reading of both together.
+  function combine(local, answer, f = 1) {
+    const { res, srv } = combineNotes(local, answer, f);
     addMarks(res, local, srv);
     return res;
+  }
+
+  // Several pages as one piece: [{ local, srv, f, y }], y being where the
+  // page begins in the picture that shows them one below another. The result
+  // is in the coordinates of that picture.
+  function combinePages(pages) {
+    if (pages.length === 1 && !pages[0].y) return combine(pages[0].local, pages[0].srv, pages[0].f);
+    const all = { staves: [], systems: [], events: [], bars: [], warnings: [], fixedBars: 0, scale: 1, toImage: (x, y) => ({ x, y }) };
+    const marks = [], words = [], dynamics = [], spaces = [];
+    let time = null; // the time signature stands on the first page only
+    pages.forEach(({ local, srv: answer, f, y }, k) => {
+      const { res, srv } = combineNotes(local, withTime(answer, time), f);
+      time = (srv.bars && srv.bars.length && srv.bars[srv.bars.length - 1].time) || time;
+      const place = (x0, y0) => { const p = res.toImage(x0, y0); return { x: p.x, y: p.y + y }; };
+      const moved = o => (o.x == null || o.y == null ? {} : place(o.x, o.y));
+      const onPage = local.toImage ? (x0, y0) => { const p = local.toImage(x0, y0); return { x: p.x, y: p.y + y }; } : null;
+      const staff = all.staves.length, system = all.systems.length, bar = all.bars.length;
+      const volta = Math.max(0, ...all.bars.map(b => b.volta || 0));
+      if (!k) Object.assign(all, { engine: res.engine, tempo: res.tempo, barLength: res.barLength, pickup: res.pickup });
+      const first = all.events.length;
+      for (const s of res.staves) all.staves.push(Object.assign({}, s, { index: all.staves.length }, s.system != null ? { system: s.system + system } : {}, s.lines ? staffInPicture(s, place) : {}));
+      for (const sy of res.systems) all.systems.push(Object.assign({}, sy, { staves: sy.staves.map(i => i + staff) }));
+      for (const e of res.events) all.events.push(Object.assign({}, e, moved(e), { staff: e.staff + staff, bar: e.bar + bar, measure: e.bar + bar }, e.pitches ? { pitches: e.pitches.map(p => Object.assign({}, p, moved(p))) } : {}));
+      for (const b of res.bars) all.bars.push(Object.assign({}, b, b.volta ? { volta: b.volta + volta } : {}));
+      if (k) holdOver(all, first, bar);
+      all.fixedBars += res.fixedBars || 0;
+      all.warnings.push(...(res.warnings || []).filter(w => !all.warnings.includes(w)));
+      spaces.push(res.space / res.scale);
+      all.space = spaces[k];
+      // The marks, to be put on the whole piece: a sign on one page can be
+      // meant for a word on another ("D.C. al Fine").
+      const box = (m, to) => { const a = to(m.x0, m.y0), b = to(m.x1, m.y1); return Object.assign({}, m, { x0: a.x, y0: a.y, x1: b.x, y1: b.y }); };
+      const found = onPage ? (local.marks || []).map(m => Object.assign(box(m, onPage), m.x != null ? onPage(m.x, m.y) : {}, m.open ? { open: m.open / (local.scale || 1) } : {}, m.staff != null ? { staff: m.staff + staff } : {})) : [];
+      marks.push(...found);
+      const inPicture = (x0, y0) => ({ x: x0, y: y0 + y });
+      words.push(...(srv.words || []).map(w => box(w, inPicture)));
+      const letters = (srv.dynamics || []).map(d => Object.assign({}, d, d.y != null ? { y: d.y + y } : {}));
+      // On the page's own bars the other reader's letters go by place.
+      if (res.fromImage) marks.push(...looseLetters(all, letters, found));
+      else dynamics.push(...letters.map(d => Object.assign(d, { measure: d.measure + bar })));
+    });
+    spaces.sort((a, b) => a - b);
+    all.space = spaces[spaces.length >> 1];
+    all.measures = all.bars.length;
+    addMarks(all, { toImage: all.toImage, scale: 1, marks }, { words, dynamics });
+    return all;
+  }
+
+  // A page that shows no time signature goes on in the one before.
+  function withTime(srv, time) {
+    if (!time) return srv;
+    const own = (srv.staves || []).some(s => s.time);
+    return Object.assign({}, srv, {
+      staves: (srv.staves || []).map(s => (own ? s : Object.assign({}, s, { time }))),
+      bars: srv.bars && srv.bars.map(b => (b.time ? b : Object.assign({}, b, { time })))
+    });
+  }
+
+  // A tie from the last note of a page to the first of the next (whose
+  // events begin at all.events[first], its bars at bar): one long note. The
+  // other reader takes a tie for a slur, and tells them apart by the same
+  // notes at both ends, which it sees on one page only.
+  function holdOver(all, first, bar) {
+    const notes = e => e.pitches.map(p => p.midi).sort((a, b) => a - b).join();
+    const ends = all.events.slice(0, first).filter(e => e.bar === bar - 1 && e.type === 'note' && e.slurStart && e.off + inBar(e) > all.bars[bar - 1].len - 1e-6);
+    const held = e => e.bar === bar && e.off < 1e-6 && e.type === 'note' && e.slurStop && ends.find(o => o.hand === e.hand && notes(o) === notes(e));
+    all.events = all.events.filter(e => {
+      const from = held(e);
+      if (!from) return true;
+      from.written = inBar(from);
+      from.beats += e.beats;
+      from.slurStart = e.slurStart;
+      const after = (e.art || []).filter(a => a === 'fermata' || a === 'breath');
+      if (after.length) from.art = (from.art || []).concat(after);
+      return false;
+    });
+  }
+
+  // The other reader's letters (p, f) that were not found here as well, as
+  // marks. letters: those found here. All in the coordinates of res.staves.
+  function looseLetters(res, dynamics, letters) {
+    const D = res.space || 20, out = [];
+    for (const d of dynamics) {
+      if (d.x == null) continue;
+      const sys = Order.systemAt(res, d.x, d.y);
+      const twin = letters.some(m => m.kind === 'dynamic' && Math.abs(m.x - d.x) < 5 * D && (Order.systemAt(res, m.x, m.y) || {}).system === (sys || {}).system);
+      if (!twin) out.push({ kind: 'dynamic', text: d.text, x: d.x, y: d.y, x0: d.x, x1: d.x, y0: d.y, y1: d.y, both: true, unplaced: true });
+    }
+    return out;
   }
 
   // "8va" and its dashed line: the notes under it sound an octave higher
@@ -3464,18 +3688,14 @@
     res.marks = letters.concat(rest, shown.map(w => Object.assign({}, w, { kind: 'order' })));
     if (same) {
       // On this page's own bars the other reader's letters go by place.
-      for (const d of srv.dynamics || []) {
-        if (d.x == null) continue;
-        const p = local.fromImage(d.x, d.y), sys = Order.systemAt(res, p.x, p.y);
-        const twin = letters.some(m => m.kind === 'dynamic' && Math.abs(m.x - p.x) < 5 * D && (Order.systemAt(res, m.x, m.y) || {}).system === (sys || {}).system);
-        if (!twin) res.marks.push({ kind: 'dynamic', text: d.text, x: p.x, y: p.y, x0: p.x, x1: p.x, y0: p.y, y1: p.y, both: true, unplaced: true });
-      }
+      const placed = (srv.dynamics || []).filter(d => d.x != null).map(d => Object.assign({}, d, local.fromImage(d.x, d.y)));
+      res.marks.push(...looseLetters(res, placed, letters));
       delete res.dynamics;
     } else res.dynamics = (srv.dynamics || []).map(d => Object.assign({}, d, { bar: d.measure }));
     res.warnings = (res.warnings || []).concat(res.orderProblems || []);
   }
 
-  const api = { recognize, rgbaToGray, noteName, combine, mergeExternal, repairExternal, externalShifted, timeToBeats, pickTempo };
+  const api = { recognize, rgbaToGray, noteName, pack, unpack, combine, combinePages, mergeExternal, repairExternal, externalShifted, timeToBeats, pickTempo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.OMR = api;
 })(typeof window !== 'undefined' ? window : this);

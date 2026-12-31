@@ -36,7 +36,7 @@ class ServerKey(unittest.TestCase):
         c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
         c.request(method, path, body=body, headers=headers or {})
         r = c.getresponse()
-        r.read()
+        r.body = r.read()
         c.close()
         return r
 
@@ -72,6 +72,82 @@ class ServerKey(unittest.TestCase):
         self.assertIn('immutable', r.getheader('Cache-Control'))
         for path in ('/', '/player.js', '/player.js?v=00000000', '/player.js?v=%s&copy=1' % sha, '/none.js?v=' + sha):
             self.assertEqual(self.get(path).getheader('Cache-Control'), 'no-cache', path)
+
+    def test_a_picture_asked_for_again_is_not_read_again(self):
+        reads = []
+        read, server.read_score = server.read_score, lambda data, suffix: reads.append(data) or {'events': [], 'n': len(reads)}
+        try:
+            server.ANSWERS.clear()
+            ask = lambda body: self.get('/api/recognize', {'X-ScoreLens-Key': KEY, 'Content-Type': 'image/jpeg'}, 'POST', body).status
+            self.assertEqual([ask(b'one'), ask(b'two'), ask(b'one')], [200, 200, 200])
+            self.assertEqual(reads, [b'one', b'two'])
+            for i in range(20):
+                ask(b'%d' % i)
+            self.assertLessEqual(len(server.ANSWERS), server.ANSWERS_KEPT)
+        finally:
+            server.read_score = read
+            server.ANSWERS.clear()
+
+    def test_a_long_reading_shows_signs_of_life(self):
+        # A phone gives up on a connection that is silent for a minute.
+        def slow(data, suffix):
+            server.time.sleep(0.35)
+            if data == b'bad':
+                raise RuntimeError('no music')
+            return {'pages': [1, 2]}
+        read, server.read_score = server.read_score, slow
+        life, server.Handler.SIGN_OF_LIFE = server.Handler.SIGN_OF_LIFE, 0.1
+        try:
+            ask = lambda body: self.get('/api/recognize', {'X-ScoreLens-Key': KEY, 'Content-Type': 'image/jpeg'}, 'POST', body).body
+            body = ask(b'good')
+            self.assertTrue(body.startswith(b'  '), body)
+            self.assertEqual(json.loads(body), {'ok': True, 'pages': [1, 2]})
+            self.assertEqual(json.loads(ask(b'bad')), {'ok': False, 'error': 'no music'})
+        finally:
+            server.read_score, server.Handler.SIGN_OF_LIFE = read, life
+            server.ANSWERS.clear()
+
+    def test_every_page_of_a_picture_is_read(self):
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            self.skipTest('OpenCV is not installed')
+        picture = np.full((1000, 3000, 3), 255, np.uint8)
+        find, one = server.pages.find_pages, server.read_one
+        sizes = []
+
+        def read(data, suffix):
+            sizes.append(cv2.imdecode(np.frombuffer(data, np.uint8), 0).shape)
+            if len(sizes) == 1:
+                raise RuntimeError('no staves')
+            return {'events': []}
+        server.pages.find_pages = lambda gray: [server.pages.Page(0, 0, 400, 1000), server.pages.Page(400, 0, 3000, 1000)]
+        server.read_one = read
+        try:
+            answer = server.read_score(cv2.imencode('.png', picture)[1].tobytes(), '.png')
+        finally:
+            server.pages.find_pages, server.read_one = find, one
+        self.assertEqual(sizes, [(1000, 400), (846, 2200)])
+        self.assertEqual(answer['pages'][0], {'error': 'no staves', 'box': [0, 0, 400, 1000], 'f': 1.0})
+        self.assertEqual(answer['pages'][1]['box'], [400, 0, 2600, 1000])
+        self.assertAlmostEqual(answer['pages'][1]['f'], 2200 / 2600)
+
+    def test_without_the_page_reader_the_app_is_told(self):
+        read = server.page_reader.read_page
+        try:
+            def fail(e):
+                def run(img):
+                    raise e
+                return run
+            server.page_reader.read_page = fail(server.page_reader.NotInstalled())
+            page, problem = server.read_page('x.png')
+            self.assertIsNone(page)
+            self.assertIn('install-mac.sh', problem)
+            server.page_reader.read_page = fail(RuntimeError('crash'))
+            self.assertIsNone(server.read_page('x.png')[0])
+        finally:
+            server.page_reader.read_page = read
 
     def test_many_connections_may_wait(self):
         # Python's default of 5 lost files of the page while homr was busy.

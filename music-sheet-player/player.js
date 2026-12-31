@@ -11,7 +11,9 @@
 
   let ctx = null;
   let output = null;
+  let worn = false; // the page was hidden while this context played
   const buffers = new Map(); // midi -> AudioBuffer | Promise
+  const begins = new Map(); // midi -> seconds of silence before its sound
   let active = [];
 
   function nearestSample(midi) {
@@ -35,24 +37,57 @@
     });
   }
 
+  // How long the sample is silent at its beginning: 10 to 30 ms, more where
+  // the browser keeps the MP3 encoder's padding. A short note would lose
+  // much of its sound to it, and a chord would not sound together.
+  function silenceBefore(buf) {
+    const d = buf.getChannelData(0), n = Math.min(d.length, buf.sampleRate);
+    let peak = 0;
+    for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
+    let i = 0;
+    while (i < n && Math.abs(d[i]) < peak * 0.05) i++;
+    return i < n ? Math.max(0, i / buf.sampleRate - 0.002) : 0;
+  }
+
+  // What the page plays as. "playback": also with the iPhone's silent
+  // switch on. "auto" gives the sound back to the phone.
+  function session(type) {
+    try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) { /* optional API */ }
+  }
+
+  // Lets go of the sound; the next unlock() starts afresh. On an iPhone the
+  // photo picker, the camera, another app or the lock screen take the sound
+  // from the page. A context that lived through that can stay silent for
+  // good, even while it says "running" (WebKit bug 276016), and so can a new
+  // one unless the session is given back in between. So none is kept.
+  function release() {
+    stopAll();
+    session('auto');
+    if (ctx) {
+      try { Promise.resolve(ctx.close()).catch(() => {}); } catch (e) { /* already closed */ }
+    }
+    ctx = output = null;
+    worn = false;
+  }
+  if (global.document) global.document.addEventListener('visibilitychange', () => {
+    if (!ctx || !global.document.hidden) return;
+    // Playing goes on in a hidden tab of a computer.
+    if (active.length) worn = true;
+    else release();
+  });
+
   // Must run inside a click/tap handler so browsers allow audio output.
   function unlock() {
     const Ctor = global.AudioContext || global.webkitAudioContext;
     if (!Ctor) throw new Error('This browser cannot play Web Audio.');
-    // A context that is not running by now was paused by the system (on
-    // iPhone: after the photo picker or camera, a call, another app's
-    // sound). Its resume() can then wait forever, so start a fresh one,
-    // inside this tap. Decoded samples are kept: they work in any context.
-    if (ctx && ctx.state !== 'running') {
-      try { ctx.close(); } catch (e) { /* already closed */ }
-      ctx = null;
-    }
+    // A context that is not running by now was paused by the system; its
+    // resume() can wait forever. Decoded samples are kept: they work in any
+    // context.
+    if (ctx && (worn || ctx.state !== 'running')) release();
     if (!ctx) {
+      session('playback');
       ctx = new Ctor();
-      output = null;
-      active = [];
     }
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* optional API */ }
     // Never wait more than 3 s for the sound to start.
     const resumed = ctx.state !== 'running'
       ? Promise.race([ctx.resume(), new Promise((_, no) => setTimeout(() => no(new Error('the sound did not start. Tap Play again.')), 3000))])
@@ -110,7 +145,7 @@
     const wanted = [...new Set(midis.map(nearestSample))];
     await Promise.all(wanted.map(m => {
       if (buffers.has(m)) return buffers.get(m);
-      const p = decode(base64ToArrayBuffer(samples[m])).then(buf => { buffers.set(m, buf); return buf; },
+      const p = decode(base64ToArrayBuffer(samples[m])).then(buf => { begins.set(m, silenceBefore(buf)); buffers.set(m, buf); return buf; },
         err => { buffers.delete(m); throw err; }); // try again next time
       buffers.set(m, p);
       return p;
@@ -148,7 +183,7 @@
       filter.connect(gain);
     } else src.connect(gain);
     gain.connect(getOutput());
-    src.start(start);
+    src.start(start, begins.get(sm) || 0);
     src.stop(stopAt + 0.05);
     active.push(src);
     src.onended = () => {
@@ -169,6 +204,7 @@
 
   global.PianoPlayer = {
     unlock,
+    release,
     load,
     playNote,
     stopAll,

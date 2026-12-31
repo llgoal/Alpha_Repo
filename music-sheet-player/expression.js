@@ -26,6 +26,10 @@
   const BEAT = { strong: 2.2, medium: 0.8, weak: -1, off: -2 };
   // Share of its written value a note is held.
   const HELD = { plain: 0.95, staccato: 0.5, staccatissimo: 0.3, portato: 0.75, tenuto: 1, marcato: 0.85, slurEnd: 0.85 };
+  // The shortest a note with a dot or a wedge sounds (seconds), as far as its
+  // value leaves room: a piano string needs about that long to speak, and in
+  // a fast piece the notes of a chord could not be told apart.
+  const SHORTEST = { staccato: 0.16, staccatissimo: 0.12 };
   const near = (a, b, r = 1e-6) => Math.abs(a - b) < r;
 
   // ---------- beats of the bar ----------
@@ -400,8 +404,9 @@
         let len = (t1 - t0) * held;
         if (short === 'staccato') len = Math.min(len, 0.45);
         if (short === 'staccatissimo') len = Math.min(len, 0.25);
+        if (SHORTEST[short]) len = Math.max(len, Math.min(SHORTEST[short], (t1 - t0) * 0.9));
         if (slur === 'in' && !short) len += 0.04;
-        const damp = short ? 0.09 : slur === 'end' ? 0.25 : null;
+        const damp = short ? 0.14 : slur === 'end' ? 0.25 : null;
         strike(notes, result, e, i, t0, len, t1 - t0, db, damp, has);
       }
     });

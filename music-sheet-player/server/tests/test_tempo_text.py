@@ -63,6 +63,20 @@ class TempoText(unittest.TestCase):
                 page[top + 9 * k, 40:890] = 120
         self.assertAlmostEqual(text_area_bottom(page), 205, delta=4)
 
+    def test_the_edge_of_the_paper_is_no_staff(self):
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            self.skipTest('needs OpenCV')
+        page = np.full((1200, 900), 110, np.uint8)  # the wall
+        cv2.fillPoly(page, [np.array([[0, 20], [899, 45], [899, 1199], [0, 1199]])], 235)
+        cv2.line(page, (0, 19), (899, 44), 60, 2)
+        for top in (203, 298):
+            for k in range(5):
+                cv2.line(page, (40, top + 9 * k), (890, top + 9 * k + 14), 90, 1)
+        self.assertAlmostEqual(text_area_bottom(page), 220, delta=6)
+
 
 if __name__ == '__main__':
     unittest.main()

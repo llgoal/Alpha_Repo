@@ -82,7 +82,7 @@
   .status { display: flex; align-items: center; gap: 10px; padding: 12px 0; font-size: 15px; color: var(--muted); }
   .status:not(:has(#status:not(:empty))) { display: none; }
   .status.err { color: var(--error); }
-  #statusTime, #busyTime { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #busyTime { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .spinner { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--felt); animation: spin .9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
@@ -200,23 +200,23 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       New score
     </button>
-    <p>Photo, screenshot or PDF</p>
+    <p>Photos, screenshot or PDF</p>
   </div>
   <div class="keys" aria-hidden="true"><div class="keys-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
 </header>
-<input id="fileInput" class="sr" type="file" accept="image/*,application/pdf" tabindex="-1" aria-hidden="true">
+<input id="fileInput" class="sr" type="file" accept="image/*,application/pdf" multiple tabindex="-1" aria-hidden="true">
 
 <main id="main">
   <div class="warn" id="engineOff" hidden>
     <div id="engineOffText"></div>
     <form class="key-form" id="keyForm" hidden>
-      <input id="keyInput" type="text" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="8-digit PIN" aria-label="PIN for the AI reader">
+      <input id="keyInput" type="text" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="8-digit PIN" aria-label="8-digit PIN">
       <button type="submit">Connect</button>
     </form>
+    <button class="link" id="againBtn" type="button" hidden>Try again</button>
   </div>
   <div class="status" id="statusRow">
-    <span class="spinner" id="statusSpin" aria-hidden="true" hidden></span>
-    <span><span id="status" role="status"></span> <span id="statusTime" aria-hidden="true"></span></span>
+    <span id="status" role="status"></span>
   </div>
 
   <div class="start">
@@ -224,8 +224,7 @@
       <button class="link" id="demoBtn" type="button">a melody</button>
       <button class="link" id="pianoDemoBtn" type="button">a piano piece</button>
     </div>
-    <p class="hint mouse-only">You can also drop a picture on this page, or paste a screenshot.</p>
-    <p class="hint" id="engineNote" hidden>AI reader on: your own computer reads each score too.</p>
+    <p class="hint mouse-only">You can also drop pictures on this page, or paste a screenshot.</p>
   </div>
 
   <div class="canvas-box" id="canvasBox" hidden><canvas id="canvas"></canvas>
@@ -241,15 +240,16 @@
   <details>
     <summary>Tips for a good read</summary>
     <ul class="tips">
+      <li>A score of several pages: choose all its photos at once, or a PDF. They are read in the order of their file names, which is the order you took them in. A photo of an open book, with two pages side by side, works too.</li>
       <li>Shoot straight at the page with the staves level and filling the frame, in even light without shadows.</li>
-      <li>Reads printed staves: treble or bass clef, key and time signatures, whole to sixteenth notes, dots, accidentals, rests and simple chords. Piano music (treble and bass staves joined by a brace) plays both hands together.</li>
-      <li>Plays the marks it finds: staccato dots, accents, tenuto, holds, p to f, crescendo and diminuendo (hairpins, and with the AI reader the words too), rit. and a tempo, slurs. Each bar has its strong and weak beats. Turn this off with Expression in the playback settings. Purple shows what was found.</li>
-      <li>Plays repeats with any number of endings (1. 2. 3., or 1.2. and 3.). With the AI reader also "Play 3 times", D.C. and D.S., Fine and Coda, 8va, grace notes and trills.</li>
-      <li>Not yet supported in the browser: handwritten music, two melodies on one staff, ties and triplets. With the AI reader on your own computer, ties, triplets and two voices are read too.</li>
+      <li>Reads printed staves: treble or bass clef, key and time signatures, whole to sixteenth notes, dots, accidentals, rests, chords, ties, triplets and two voices. Piano music (treble and bass staves joined by a brace) plays both hands together.</li>
+      <li>Plays the marks it finds: staccato dots, accents, tenuto, holds, p to f, crescendo and diminuendo (hairpins and words), rit. and a tempo, slurs. Each bar has its strong and weak beats. Turn this off with Expression in the playback settings. Purple shows what was found.</li>
+      <li>Plays repeats with any number of endings (1. 2. 3., or 1.2. and 3.), "Play 3 times", D.C. and D.S., Fine and Coda, 8va, grace notes and trills.</li>
+      <li>Not yet supported: handwritten music.</li>
     </ul>
   </details>
 
-  <footer>Piano sound: Salamander Grand Piano by Alexander Holm, CC BY 3.0. Recognition runs in your browser, and on your own computer when the AI reader is on; images go nowhere else. Build f78740e9.</footer>
+  <footer>Piano sound: Salamander Grand Piano by Alexander Holm, CC BY 3.0. Scores are read on your own computer; images go nowhere else. Build d9511d89.</footer>
 </main>
 
 <div class="dock" id="dock">
@@ -309,7 +309,10 @@
   const DUR_NAMES = { 4: 'whole', 3: 'dotted half', 2: 'half', 1.5: 'dotted quarter', 1: 'quarter', 0.75: 'dotted 8th', 0.5: '8th', 0.375: 'dotted 16th', 0.25: '16th', 0.125: '32nd' };
   const SOLFEGE = ['do', 'do♯', 're', 'mi♭', 'mi', 'fa', 'fa♯', 'sol', 'la♭', 'la', 'si♭', 'si'];
 
-  let image = null;    // canvas holding the source image
+  // The pictures of the score, in order: { blob, w, h, canvas }. blob is what
+  // the computer reads, w by h its size; canvas is the picture as shown.
+  let sheets = [];
+  let image = null;    // canvas with the score: its pages one below another
   let result = null;
   const DEFAULT_TEMPO = 96;
   // With no tempo mark: in eighth-note time (3/8, 6/8…) the eighth is the
@@ -348,6 +351,7 @@
   }
   let playing = null;  // { startAt, schedule, raf }
   let current = new Set(); // indexes of events sounding now
+  let chips = [];          // the button of every event in the list of notes
 
   function setStatus(text, isError) {
     statusEl.textContent = text || '';
@@ -356,22 +360,20 @@
   // What goes wrong (or takes long) with the sound, just above the bar.
   function setPlayMsg(text) { $('playMsg').textContent = text || ''; }
 
-  // The reading-in-progress sign, with a running clock.
-  // mode: 'full' covers the score, 'check' turns beside the status line
-  // (the score can be played meanwhile), null hides it.
+  // The reading-in-progress sign over the score, with a running clock.
+  // No title hides it.
   let busyTimer = 0;
-  function setBusy(mode, title = '', note = '') {
+  function setBusy(title, note = '') {
     clearInterval(busyTimer);
-    $('busy').hidden = mode !== 'full';
-    $('statusSpin').hidden = mode !== 'check';
-    $('busyTime').textContent = $('statusTime').textContent = '';
-    if (!mode) return;
+    $('busy').hidden = !title;
+    $('busyTime').textContent = '';
+    if (!title) return;
     $('busyTitle').textContent = title;
     $('busyNote').textContent = note;
     const t0 = performance.now();
     busyTimer = setInterval(() => {
       const s = Math.round((performance.now() - t0) / 1000);
-      if (s >= 2) $(mode === 'full' ? 'busyTime' : 'statusTime').textContent = `(${s} s)`;
+      if (s >= 2) $('busyTime').textContent = `(${s} s)`;
     }, 1000);
   }
 
@@ -415,22 +417,40 @@
     })().finally(() => coming.delete(name)));
     return coming.get(name);
   }
-  // Everything but the piano sound. The last two use the first ones.
+  // Everything but the piano sound. The last two use order.js.
   async function loadReader() {
     await Promise.all([
-      ownScript('ScoreMarks', 'marks.js?v=741a37fb'),
       ownScript('ScoreOrder', 'order.js?v=0f682448'),
-      ownScript('PianoPlayer', 'player.js?v=94c2d118')
+      ownScript('PianoPlayer', 'player.js?v=75c77a53')
     ]);
     await Promise.all([
-      ownScript('OMR', 'omr.js?v=f78740e9'),
-      ownScript('ScoreExpression', 'expression.js?v=a25f52e4')
+      ownScript('OMR', 'omr.js?v=d9511d89'),
+      ownScript('ScoreExpression', 'expression.js?v=6536a415')
     ]);
   }
   const loadSound = () => ownScript('PIANO_SAMPLES', 'piano-samples.js?v=ef9e1f81', 60000)
     .catch(() => { throw new Error('the download failed. Check the connection and tap Play again.'); });
 
-  async function pdfToCanvas(file) {
+  const MAX_PAGES = 12;
+  // How much smaller (or larger) a picture is kept: large enough for a page,
+  // for two side by side or for a long one, and small enough for the largest
+  // canvas an iPhone allows.
+  const MAX_AREA = 16e6, MAX_HEIGHT = 16000;
+  function fitSize(w, h) {
+    const f = h > 2 * w ? 1700 / w : (w > 1.1 * h ? 3600 : 3000) / Math.max(w, h);
+    return Math.min(f, Math.sqrt(MAX_AREA / (w * h)), MAX_HEIGHT / h);
+  }
+  function newCanvas(w, h) {
+    const c = document.createElement('canvas');
+    c.width = Math.round(w); c.height = Math.round(h);
+    const cg = c.getContext('2d');
+    cg.fillStyle = '#fff'; cg.fillRect(0, 0, c.width, c.height);
+    return [c, cg];
+  }
+
+  // Gives each of the first `most` pages to take(canvas, one of several);
+  // returns how many pages there are.
+  async function pdfToCanvases(file, most, take) {
     if (!window.pdfjsLib) {
       await loadScript(PDFJS + 'pdf.min.js');
       // Loading the worker as a plain script lets pdf.js run on the page itself.
@@ -439,27 +459,23 @@
     }
     const data = new Uint8Array(await file.arrayBuffer());
     const pdf = await window.pdfjsLib.getDocument({ data, isEvalSupported: false }).promise;
-    const page = await pdf.getPage(1);
-    const base = page.getViewport({ scale: 1 });
-    const viewport = page.getViewport({ scale: Math.min(4, 2400 / base.width) });
-    const c = document.createElement('canvas');
-    c.width = Math.round(viewport.width); c.height = Math.round(viewport.height);
-    const cg = c.getContext('2d');
-    cg.fillStyle = '#fff'; cg.fillRect(0, 0, c.width, c.height);
-    await page.render({ canvasContext: cg, viewport }).promise;
-    return c;
+    for (let i = 1; i <= Math.min(most, pdf.numPages); i++) {
+      const page = await pdf.getPage(i);
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(4, fitSize(base.width, base.height)) });
+      const [c, cg] = newCanvas(viewport.width, viewport.height);
+      await page.render({ canvasContext: cg, viewport }).promise;
+      await take(c, pdf.numPages > 1);
+    }
+    return pdf.numPages;
   }
 
   function imageToCanvas(src) {
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => {
-        const maxSide = 3000;
-        const f = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-        const c = document.createElement('canvas');
-        c.width = Math.round(img.naturalWidth * f); c.height = Math.round(img.naturalHeight * f);
-        const cg = c.getContext('2d');
-        cg.fillStyle = '#fff'; cg.fillRect(0, 0, c.width, c.height);
+        const f = Math.min(1, fitSize(img.naturalWidth, img.naturalHeight));
+        const [c, cg] = newCanvas(img.naturalWidth * f, img.naturalHeight * f);
         cg.drawImage(img, 0, 0, c.width, c.height);
         resolve(c);
       };
@@ -468,122 +484,181 @@
     });
   }
 
-  async function openFile(file) {
-    if (!file) return;
+  // Several photos make one score, in the order of their names: the phone
+  // counts the photos it takes, and gives them to the page in any order.
+  async function openFiles(list) {
+    const files = [...(list || [])].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'en', { numeric: true }));
+    if (!files.length) return;
     stop();
-    const run = ++runId;
-    server.req = null; // an AI reading still on its way is for the old score
-    setBusy(null);
-    setStatus('Opening the picture…');
+    const run = ++runId, found = [];
+    setBusy('');
+    setStatus(files.length > 1 ? 'Opening the pictures…' : 'Opening the picture…');
     try {
-      const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
-      let c;
-      if (isPdf) c = await pdfToCanvas(file);
-      else {
-        const url = URL.createObjectURL(file);
-        try { c = await imageToCanvas(url); } finally { URL.revokeObjectURL(url); }
+      let total = 0; // pages, also those that are too many
+      const take = async (c, many) => { if (run === runId) found.push(await toSheet(c, many || files.length > 1)); };
+      for (const file of files) {
+        if (run !== runId) return; // another score was chosen meanwhile
+        const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+        if (isPdf) total += await pdfToCanvases(file, MAX_PAGES - found.length, take);
+        else {
+          total++;
+          if (found.length >= MAX_PAGES) continue;
+          const url = URL.createObjectURL(file);
+          try { await take(await imageToCanvas(url)); } finally { URL.revokeObjectURL(url); }
+        }
       }
-      if (run !== runId) return; // another score was chosen meanwhile
-      showImage(c);
+      if (run !== runId) return;
+      showSheets(found, total);
     } catch (e) {
-      setStatus(e.message || 'Could not read the file.', true);
+      if (run === runId) setStatus(e.message || 'Could not read the file.', true);
     }
   }
 
-  function showImage(c) {
-    image = c;
+  // many: one of several. Then only a smaller copy is kept to show, for a
+  // phone has little memory for pictures.
+  async function toSheet(c, many) {
+    const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.88));
+    if (!blob) throw new Error('The picture is too large for this phone. Try a smaller one.');
+    const sheet = { blob, w: c.width, h: c.height, canvas: c };
+    const f = 1300 / (c.width > 1.1 * c.height ? c.width / 2 : c.width);
+    if (many && f < 1) {
+      const [small, cg] = newCanvas(c.width * f, c.height * f);
+      cg.drawImage(c, 0, 0, small.width, small.height);
+      c.width = c.height = 0;
+      sheet.canvas = small;
+    }
+    return sheet;
+  }
+
+  // Pages one below another, all equally wide: [{ sheet, box }], box being
+  // the page's part of the sheet's picture. Gives every page its place: y,
+  // and g, its size here against the picture that was read.
+  function stackPages(pages) {
+    const only = pages.length === 1 && pages[0];
+    if (only && only.box[2] === only.sheet.w && only.box[3] === only.sheet.h) {
+      Object.assign(only, { y: 0, g: 1 });
+      return only.sheet.canvas;
+    }
+    const tall = pages.reduce((a, p) => a + p.box[3] / p.box[2], 0);
+    const sharp = p => p.box[2] * p.sheet.canvas.width / p.sheet.w; // no wider than the picture kept
+    const W = Math.floor(Math.min(1650, Math.max(...pages.map(sharp)), Math.sqrt(MAX_AREA / tall), MAX_HEIGHT / tall));
+    const [c, cg] = newCanvas(W, tall * W);
+    let y = 0;
+    for (const p of pages) {
+      const [x0, y0, w, h] = p.box, k = p.sheet.canvas.width / p.sheet.w;
+      p.g = W / w; p.y = y;
+      cg.drawImage(p.sheet.canvas, x0 * k, y0 * k, w * k, h * k, 0, y, W, h * p.g);
+      y += h * p.g;
+    }
+    return c;
+  }
+
+  let tooMany = ''; // what to say when only the first pages are read
+  function showSheets(list, total = list.length) {
+    sheets = list;
+    tooMany = total > list.length ? `The score has ${total} pages. Only the first ${list.length} are read.` : '';
     document.body.classList.add('has-score');
     $('canvasBox').hidden = false;
-    // A clef chosen by hand was for the page before.
+    // A clef chosen by hand was for the score before.
     document.querySelector('input[name="clef"][value=""]').checked = true;
     window.scrollTo(0, 0);
-    canvas.width = c.width; canvas.height = c.height;
-    draw();
+    showImage(stackPages(sheets.map(sheet => ({ sheet, box: [0, 0, sheet.w, sheet.h] }))));
     runRecognition();
+  }
+  function showImage(c) {
+    if (c === image) return;
+    image = c;
+    canvas.width = c.width; canvas.height = c.height;
   }
 
   // ---------- recognition ----------
 
+  // The score is read on the computer that serves this page. reading: the
+  // pages it found, { srv: its answer, f: the size it read the page at
+  // against the page as shown, y: where the page begins }, and warnings.
+  let reading = null;
+
   async function runRecognition() {
-    if (!image) return;
+    if (!sheets.length) return;
     stop();
     resetPause();
-    const run = ++runId;
-    server.req = null;
-    result = null;
+    const run = ++runId, list = sheets, t0 = performance.now();
+    result = reading = null;
     $('playBtn').disabled = true;
     $('resultArea').hidden = true;
+    draw();
     setStatus('');
     setPlayMsg('');
-    setBusy('full', 'Reading the score…', server.ok ? 'Here, and with the AI reader' : 'This takes a few seconds');
-    // Send the page to the AI reader first, so it works while the browser
-    // reads (on a phone the in-browser reading can take several seconds).
-    const img = image;
-    // Check again whether the computer is back, but only briefly, so an
-    // offline computer does not hold up the reading in this browser.
-    if (server.problem === 'unreachable') await detectServer(2500);
-    if (run !== runId) return;
-    const pending = server.ok ? await sendToServer(img) : null;
-    if (run !== runId) return;
-    try { await loadReader(); } catch (e) {
-      if (run !== runId) return;
-      setBusy(null);
-      setStatus('Part of this page could not be loaded. Check the connection, then open the score again.', true);
-      return;
-    }
-    if (run !== runId) return;
-    // Let the sign paint before the (synchronous) recognizer runs.
-    setTimeout(() => {
-      if (run !== runId || image !== img) return;
-      const t0 = performance.now();
-      let res;
-      try {
-        const data = image.getContext('2d').getImageData(0, 0, image.width, image.height).data;
-        const opts = {};
-        const clef = picked('clef');
-        if (clef) opts.clef = clef;
-        res = OMR.recognize(data, image.width, image.height, opts);
-        if (clef) forceClef(res, clef);
-      } catch (e) {
-        console.error(e);
-        setBusy(null);
-        setStatus('Recognition failed: ' + e.message, true);
-        return;
+    const parts = loadReader().catch(() => { throw new Error('Part of this page could not be loaded. Check the connection, then open the score again.'); });
+    parts.catch(() => {}); // handled below
+    try {
+      const pages = [], warnings = tooMany ? [tooMany] : [];
+      const left = (n, why) => warnings.push(`Page ${n} could not be read and is left out: ${why}`);
+      for (const [i, sheet] of list.entries()) {
+        setBusy(list.length > 1 ? `Reading page ${i + 1} of ${list.length}…` : 'Reading the score…', 'Usually 10 to 20 seconds a page');
+        if (!server.ok) await detectServer();
+        if (run !== runId) return;
+        if (!server.ok) { setBusy(''); return; } // the box above says why
+        try {
+          for (const srv of await readOnServer(sheet.blob)) {
+            pages.push({ srv, sheet, box: srv.box });
+            if (srv.error) left(pages.length, srv.error);
+          }
+        } catch (e) {
+          if (!e.why || (i === list.length - 1 && pages.every(p => p.srv.error))) throw e;
+          pages.push({ srv: { error: e.why }, sheet, box: [0, 0, sheet.w, sheet.h] });
+          left(pages.length, e.why);
+        }
+        if (run !== runId) return; // another score was chosen meanwhile
       }
-      result = res;
-      res.seconds = (performance.now() - t0) / 1000;
-      $('handsRow').hidden = !hasHands();
-      // The tempo printed on the score (♩ = 89), else the default.
-      applyTempo(res);
-      const notes = res.events.filter(e => e.type === 'note').length;
-      if (!notes) {
-        const why = res.staves.length ? 'Found a staff but no notes. Try a closer, sharper picture.'
-          : 'No staff found. Use a larger, sharper picture with the staves level and filling the frame.';
-        // Not the last word while the AI reader is still at work.
-        if (pending) { pending.why = why; setStatus('This browser could not read the picture.'); }
-        else setStatus(why + (server.problem ? ' The AI reader is off (see above); it may still read this one.' : ''), true);
-      } else setStatus(`${notes} notes found${server.problem ? ' in this browser only: the AI reader is off (see above)' : ''}.`);
-      $('playBtn').disabled = !notes;
-      renderResult();
-      draw();
-      if (pending) {
-        setBusy('check');
-        applyServer(pending, res);
-      } else setBusy(null);
-    }, 60);
+      await parts;
+      if (run !== runId) return;
+      const read = pages.filter(p => !p.srv.error);
+      if (!read.some(p => p.srv.events.some(e => e.type === 'note'))) throw new Error('No notes found. Use a larger, sharper picture with the staves level and filling the frame.');
+      // Two pages side by side go one below the other.
+      showImage(stackPages(read));
+      reading = { pages: read.map(p => ({ srv: p.srv, f: p.srv.f / p.g, y: p.y })), warnings, seconds: (performance.now() - t0) / 1000 };
+      showReading();
+    } catch (e) {
+      if (run !== runId) return;
+      console.error(e);
+      setBusy('');
+      setStatus(e.message || String(e), true);
+    }
+  }
+
+  // Puts the reading on the page, with the clef chosen by hand if any.
+  function showReading() {
+    setBusy('');
+    const { pages } = reading, clef = picked('clef');
+    result = OMR.combinePages(pages.map(({ srv, f, y }) => ({ local: OMR.unpack(srv.page, f), srv, f, y })));
+    result.seconds = reading.seconds;
+    result.pages = pages.length;
+    const problem = pages.map(p => p.srv.pageProblem).find(Boolean);
+    if (problem) result.warnings.push(`Hairpins, D.C., rit. and other signs between the notes are missing: ${problem}.`);
+    result.warnings.push(...reading.warnings);
+    if (clef) forceClef(result, clef);
+    $('handsRow').hidden = !hasHands();
+    // The tempo printed on the score (♩ = 89), else the default.
+    applyTempo(result);
+    $('playBtn').disabled = false;
+    showPlace();
+    renderResult();
+    draw();
+    const notes = result.events.filter(e => e.type === 'note').length, n = result.fixedBars;
+    setStatus(`${pages.length > 1 ? `${pages.length} pages, ` : ''}${notes} notes.${n ? ` ${n} bar${n > 1 ? 's' : ''} put right.` : ''}`);
   }
 
   // ---------- recognition server (homr on your own computer) ----------
 
-  // When the page is served by server/server.py, the AI reader (homr) runs
-  // there. The in-browser result shows at once and stays as the fallback.
-  // problem: why the AI reader is off on a page that has one ('key' when
-  // this browser lost or never had the key, 'unreachable' when the
-  // computer did not answer), shown until it is fixed.
+  // server/server.py serves this page and reads the scores with homr.
+  // problem: why it can't ('key' when this browser lost or never had the
+  // key, 'unreachable' when the computer did not answer), shown until it is
+  // fixed.
   const server = { ok: false, key: '', problem: null };
 
   async function detectServer(waitMs = 8000) {
-    let problem = null;
+    let problem = 'unreachable';
     try {
       const m = location.hash.match(/key=([\w-]+)/);
       if (m) {
@@ -591,7 +666,6 @@
         history.replaceState(null, '', location.pathname + location.search);
       }
       try { server.key = (m && m[1]) || localStorage.getItem('scorelensKey') || server.key || ''; } catch (e) { server.key = m ? m[1] : server.key; }
-      if (!/^https?:$/.test(location.protocol)) return;
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), waitMs);
       // The server also keeps the key in a cookie (sent along by itself),
@@ -599,28 +673,28 @@
       let r;
       try {
         r = await fetch('api/health', { headers: { 'X-ScoreLens-Key': server.key }, signal: ctl.signal, cache: 'no-store' });
-      } catch (e) {
-        // Only a page that used the AI reader before expects it.
-        if (server.key) problem = 'unreachable';
-        throw e;
       } finally { clearTimeout(timer); }
-      if (r.status === 401) { problem = 'key'; server.ok = false; return; }
-      const j = await r.json();
-      server.ok = !!j.ok;
-    } catch (e) { server.ok = false; } finally {
-      server.problem = server.ok ? null : problem;
-      showEngine();
-    }
+      if (r.status === 401) problem = 'key';
+      else if ((await r.json()).ok) problem = null;
+    } catch (e) { /* no answer */ }
+    server.ok = !problem;
+    server.problem = problem;
+    showEngine();
   }
 
   function showEngine() {
-    $('engineNote').hidden = !server.ok;
     $('engineOff').hidden = !server.problem;
     $('keyForm').hidden = server.problem !== 'key';
+    $('againBtn').hidden = server.problem !== 'unreachable';
     $('engineOffText').textContent = server.problem === 'key'
-      ? 'AI reader off. Type its 8-digit PIN once and this device remembers it.'
-      : server.problem === 'unreachable' ? 'AI reader off: the computer running it did not answer. Scores are read in this browser only.' : '';
+      ? 'Type the 8-digit PIN once and this device remembers it.'
+      : server.problem === 'unreachable' ? 'The computer that reads the scores did not answer. Check that it is on and connected.' : '';
   }
+  $('againBtn').addEventListener('click', async () => {
+    $('engineOffText').textContent = 'Asking the computer…';
+    await detectServer();
+    if (server.ok && !reading) runRecognition();
+  });
 
   // The 8-digit PIN: the server trades it for the key (and keeps the key
   // in a cookie). A full key, or the link with #key=…, works too.
@@ -638,7 +712,7 @@
           return;
         }
         k = j.key;
-      } catch (e) { $('engineOffText').textContent = 'The computer running the AI reader did not answer.'; return; }
+      } catch (e) { $('engineOffText').textContent = 'The computer that reads the scores did not answer.'; return; }
     } else {
       k = raw.replace(/^.*#key=/, '');
       if (!/^[\w-]+$/.test(k)) return;
@@ -647,79 +721,56 @@
     server.key = k;
     await detectServer();
     if (server.problem === 'key') $('engineOffText').textContent = 'That key was not accepted. Type the 8-digit PIN instead.';
-    else { $('keyInput').value = ''; if (image && server.ok) runRecognition(); }
+    else { $('keyInput').value = ''; if (server.ok && !reading) runRecognition(); }
   });
 
-  // Starts the upload (a smaller JPEG: the AI reader does not need more)
-  // and returns the pending answer with the scale to map positions back.
-  async function sendToServer(img) {
-    const req = (server.req = {});
-    const f = Math.min(1, 2200 / Math.max(img.width, img.height));
-    let src = img;
-    if (f < 1) {
-      src = document.createElement('canvas');
-      src.width = Math.round(img.width * f); src.height = Math.round(img.height * f);
-      src.getContext('2d').drawImage(img, 0, 0, src.width, src.height);
-    }
-    const blob = await new Promise(res => src.toBlob(res, 'image/jpeg', 0.88));
-    const t0 = performance.now();
-    const answer = fetch('api/recognize', { method: 'POST', headers: { 'X-ScoreLens-Key': server.key, 'Content-Type': 'image/jpeg' }, body: blob })
-      .then(async r => { const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || r.statusText); return j; });
-    answer.catch(() => {}); // handled in applyServer
-    return { req, img, f, answer, t0 };
-  }
-
-  async function applyServer(p, local) {
-    if (server.req !== p.req) return;
-    const base = $('status').textContent;
-    setStatus(base + (p.why ? ' The AI reader is still reading it, please wait…' : ' The AI reader is checking them; you can already play.'));
-    try {
-      const srv = await p.answer;
-      if (server.req !== p.req || image !== p.img) return; // a newer image came in
-      // Playing the first reading: carry on from the same beat with the new notes.
-      const resumeAt = currentBeat();
-      setBusy(null);
-      if (!srv.events.some(e => e.type === 'note')) throw new Error('no notes');
-      stop();
-      result = OMR.combine(local, srv, p.f);
-      result.seconds = (performance.now() - p.t0) / 1000;
-      $('handsRow').hidden = !hasHands();
-      if (resumeAt == null) applyTempo(result);
-      else showSettings();
-      const notes = result.events.filter(e => e.type === 'note').length;
-      const nFix = result.fixedBars;
-      const fixed = nFix ? ` ${nFix} bar${nFix > 1 ? 's' : ''} put right.` : '';
-      $('playBtn').disabled = false;
-      showPlace();
-      renderResult();
-      draw();
-      setStatus(`${notes} notes, read by the AI reader.${fixed}`);
-      if (resumeAt != null && resumeAt < result.totalBeats) play(resumeAt);
-    } catch (e) {
-      if (server.req !== p.req) return;
-      setBusy(null);
-      setStatus((p.why || base) + ' The AI reader could not read it: ' + (e.message || e), !!p.why);
+  // Sends a picture and waits for the answers, one for each page on it.
+  async function readOnServer(body) {
+    for (let again = false; ; again = true) {
+      let r = null, j = {};
+      try {
+        r = await fetch('api/recognize', { method: 'POST', headers: { 'X-ScoreLens-Key': server.key, 'Content-Type': 'image/jpeg' }, body });
+        j = await r.json();
+      } catch (e) { r = null; }
+      if (r && r.ok && j.ok) return j.pages;
+      if (r && r.status === 401) throw new Error('The computer did not accept the key. Open this page again.');
+      if (r) {
+        const why = j.error || r.statusText;
+        throw Object.assign(new Error(`The computer could not read it (${why}). If it shows more than one page, take a photo of each and choose them together.`), { why });
+      }
+      // A phone drops the request when it is locked or another app is
+      // opened. The computer reads on and keeps the answer: ask once more.
+      if (!again) { await wait(1000); await detectServer(); }
+      if (again || !server.ok) throw new Error('The connection to the computer was lost. Open the score again.');
     }
   }
 
-  // A manual clef choice re-spells every note on the staff from its line position.
+  // A manual clef choice re-spells every note on the staff from its line
+  // position. (Piano staves keep their own clefs.)
   function forceClef(res, clef) {
-    const bottom = { treble: 4 * 7 + 2, bass: 2 * 7 + 4 }[clef];
-    const step = [0, 2, 4, 5, 7, 9, 11];
+    const BOTTOM = { treble: 4 * 7 + 2, bass: 2 * 7 + 4, alto: 3 * 7 + 3, tenor: 3 * 7 + 1 }; // step on the lowest line
+    const natural = d => Math.floor(d / 7) * 12 + 12 + [0, 2, 4, 5, 7, 9, 11][d % 7];
     for (const s of res.staves) {
-      if (s.hand || s.clef === clef) continue; // piano staves keep their own clefs
-      const old = { treble: 4 * 7 + 2, bass: 2 * 7 + 4, alto: 3 * 7 + 3, tenor: 3 * 7 + 1 }[s.clef];
-      if (old == null) continue;
+      if (s.hand || s.clef === clef || BOTTOM[s.clef] == null) continue;
+      const old = BOTTOM[s.clef], key = s.key || {};
+      // The sharp or flat the key signature gives a step.
+      const inKey = d => {
+        const order = key.type === 'flat' ? [6, 2, 5, 1, 4, 0, 3] : [3, 0, 4, 1, 5, 2, 6];
+        return order.slice(0, key.count || 0).includes(d % 7) ? (key.type === 'flat' ? -1 : 1) : 0;
+      };
       for (const ev of res.events) {
         if (ev.staff !== s.index || ev.type !== 'note') continue;
+        const was = ev.pitches[0].midi;
         for (const p of ev.pitches) {
-          const dOld = old + (8 - p.k);
-          const alter = p.midi - (Math.floor(dOld / 7) * 12 + 12 + step[dOld % 7]);
-          const dNew = bottom + (8 - p.k);
-          p.midi = Math.floor(dNew / 7) * 12 + 12 + step[dNew % 7] + alter;
+          const d0 = p.step != null ? p.step : old + (8 - p.k), d1 = d0 + BOTTOM[clef] - old;
+          const off = p.midi - natural(d0), octaves = Math.round(off / 12) * 12; // an 8va moved it by octaves
+          const sign = off - octaves;
+          p.midi = natural(d1) + octaves + (sign === inKey(d0) ? inKey(d1) : sign);
+          p.step = d1;
           p.name = OMR.noteName(p.midi);
         }
-        ev.midi = ev.pitches[0].midi; ev.name = ev.pitches[0].name;
+        if (ev.grace) ev.grace = ev.grace.map(m => m + ev.pitches[0].midi - was);
+        ev.midi = ev.pitches[0].midi; ev.name = ev.pitches.map(p => p.name).join('+');
       }
       s.clef = clef;
     }
@@ -804,7 +855,8 @@
       ['Clef', hasHands() ? 'Treble + bass (piano, both hands)' : clefs.join(' + ')],
       ['Key', keyText(s0.key)],
       ['Time', (time === 'C' ? 'C (4/4)' : /^\d+\/\d+$/.test(time || '') ? time + (result.pickup ? ', starts with a pickup' : '') : time ? 'Detected (plays written note values)' : 'Not marked') + beatText(time)],
-      ...(server.ok || server.problem ? [['Read by', (result.engine === 'homr' ? 'AI reader (homr)' : server.problem ? 'This browser (AI reader off)' : 'This browser') + (result.seconds ? `, in ${result.seconds.toFixed(1)} s` : '')]] : []),
+      ...(result.pages > 1 ? [['Pages', String(result.pages)]] : []),
+      ['Read in', `${result.seconds.toFixed(1)} s`],
       ['Tempo', result.tempo ? (result.tempo.text ? `${escapeHtml(result.tempo.text)} (♩ = ${result.tempo.bpm})` : `♩ = ${result.tempo.bpm} (from the score)`) : `Not marked (♩ = ${defaultTempo(result)})`],
       ...(result.repeats ? [['Repeats', 'Plays bars ' + spans(result.playOrder)]] : []),
       ...(markText() ? [['Marks', markText()]] : []),
@@ -819,6 +871,7 @@
     // One row of chips per staff; piano staves are labelled by hand.
     const box = $('notes');
     box.innerHTML = '';
+    chips = [];
     const systems = result.systems && result.systems.length ? result.systems : result.staves.map((_, i) => ({ staves: [i] }));
     const multi = systems.length > 1;
     // The marks go in the first row of their line, before the note they
@@ -858,6 +911,7 @@
           chip.type = 'button';
           chip.className = 'chip' + (ev.type === 'rest' ? ' rest' : '');
           chip.dataset.i = i;
+          chips[i] = chip;
           if (ev.type === 'note') {
             const names = ev.pitches.map(p => prettyName(p.name)).join('+');
             const signs = signsOf(ev);
@@ -892,12 +946,36 @@
 
   function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
-  function draw() {
+  // What is drawn for an event lies between these heights: the whole of a
+  // long score is too much to draw again at every note.
+  function bandOf(ev) {
+    if (!ev || ev.x == null) return null;
+    const r = result, D = r.space, s = r.staves[ev.staff];
+    const ys = ev.type === 'note' ? ev.pitches.map(p => p.y).filter(y => y != null) : [];
+    const low = s && s.lines && ev.type === 'note' ? Math.max(s.lines[4][0], s.lines[4][1]) : ev.y;
+    return [r.toImage(ev.x, Math.min(ev.y, ...ys) - 2 * D).y, r.toImage(ev.x, Math.max(ev.y, low, ...ys) + 4 * D).y];
+  }
+
+  // changed: only what is at these events (all of the score without it).
+  function draw(changed) {
     if (!image) return;
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.drawImage(image, 0, 0);
-    if (!result || !result.staves.length || !result.toImage) return;
-    const r = result;
+    const r = result && result.staves.length && result.toImage ? result : null;
+    let top = 0, bottom = canvas.height;
+    if (changed && r) {
+      const bands = changed.map(i => bandOf(r.events[i])).filter(Boolean);
+      if (!bands.length) return;
+      top = Math.max(0, Math.floor(Math.min(...bands.map(b => b[0]))));
+      bottom = Math.min(bottom, Math.ceil(Math.max(...bands.map(b => b[1]))));
+      if (bottom <= top) return;
+    }
+    g.save();
+    g.beginPath(); g.rect(0, top, canvas.width, bottom - top); g.clip();
+    g.drawImage(image, 0, top, canvas.width, bottom - top, 0, top, canvas.width, bottom - top);
+    if (r) drawReading(r, top, bottom);
+    g.restore();
+  }
+
+  function drawReading(r, top, bottom) {
     const k = 1 / r.scale;
     const D = r.space * k;
     const staffColor = cssVar('--staff') || 'rgba(36,92,160,.55)';
@@ -917,6 +995,8 @@
     g.textAlign = 'center';
     drawMarks(r, D, markColor);
     r.events.forEach((ev, i) => {
+      const band = bandOf(ev);
+      if (band && (band[1] < top || band[0] > bottom)) return;
       const on = current.has(i);
       const col = on ? playColor : headColor;
       if (ev.type === 'note') {
@@ -992,13 +1072,11 @@
   function setCurrent(list) {
     const next = new Set(list);
     if (next.size === current.size && [...next].every(i => current.has(i))) return;
-    for (const el of document.querySelectorAll('.chip.on')) el.classList.remove('on');
+    for (const i of current) if (chips[i]) chips[i].classList.remove('on');
+    const changed = [...current, ...next];
     current = next;
-    for (const i of current) {
-      const chip = document.querySelector(`.chip[data-i="${i}"]`);
-      if (chip) chip.classList.add('on');
-    }
-    draw();
+    for (const i of current) if (chips[i]) chips[i].classList.add('on');
+    draw(changed);
   }
 
   // ---------- playback ----------
@@ -1048,9 +1126,20 @@
     playing.startAt = startAt;
     playing.end = Math.max(startAt + from, ...schedule.map(s => s.end));
     setPlayMsg('');
+    let seen = -1, movedAt = 0;
     const tick = () => {
       if (playing !== request) return;
       const now = ctx.currentTime;
+      if (now !== seen) { seen = now; movedAt = performance.now(); }
+      else if (performance.now() - movedAt > 1500) {
+        // The phone stopped the sound (a call, another app, the lock
+        // screen). It may never come back by itself, but a new tap can
+        // start it afresh.
+        pause();
+        PianoPlayer.release();
+        setPlayMsg('The phone stopped the sound. Tap Play to go on.');
+        return;
+      }
       if (now >= playing.end + 0.2) { stop(); return; }
       showPlace();
       setCurrent(schedule.filter(s => now >= s.start && now < s.end).map(s => s.i));
@@ -1144,7 +1233,7 @@
   $('tempo').addEventListener('change', replay);
   $('exprChk').addEventListener('change', replay);
   $('handsRow').addEventListener('change', replay);
-  for (const el of document.querySelectorAll('input[name="clef"]')) el.addEventListener('change', runRecognition);
+  for (const el of document.querySelectorAll('input[name="clef"]')) el.addEventListener('change', () => { if (reading) { stop(); resetPause(); showReading(); } });
 
   function openPanel(open) {
     $('panel').hidden = !open;
@@ -1155,15 +1244,20 @@
 
   // The plain file picker: on an iPhone it offers the camera, the photo
   // library and files by itself, so one button does it all.
-  for (const id of ['startBtn', 'newBtn']) $(id).addEventListener('click', () => $('fileInput').click());
-  $('fileInput').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });
+  // The camera and the photo picker take the sound from the page: let go of
+  // it before, or it may stay silent afterwards.
+  for (const id of ['startBtn', 'newBtn']) $(id).addEventListener('click', () => {
+    if (playing) pause();
+    if (window.PianoPlayer) PianoPlayer.release();
+    $('fileInput').click();
+  });
+  $('fileInput').addEventListener('change', e => { openFiles(e.target.files); e.target.value = ''; });
   async function openDemo(file) {
     stop();
     const run = ++runId;
-    server.req = null;
-    setBusy(null);
+    setBusy('');
     setStatus('Opening the example…');
-    try { const c = await imageToCanvas(file); if (run === runId) showImage(c); }
+    try { const sheet = await toSheet(await imageToCanvas(file)); if (run === runId) showSheets([sheet]); }
     catch (e) { setStatus('Could not load the example.', true); }
   }
   detectServer();
@@ -1181,12 +1275,11 @@
   document.addEventListener('dragleave', e => { if (!e.relatedTarget) over(false); });
   document.addEventListener('drop', e => {
     e.preventDefault(); over(false);
-    const f = e.dataTransfer && e.dataTransfer.files[0];
-    if (f) openFile(f);
+    if (e.dataTransfer) openFiles(e.dataTransfer.files);
   });
   document.addEventListener('paste', e => {
     const item = [...(e.clipboardData ? e.clipboardData.items : [])].find(it => it.type.startsWith('image/'));
-    if (item) openFile(item.getAsFile());
+    if (item) openFiles([item.getAsFile()]);
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !$('panel').hidden) { openPanel(false); $('setBtn').focus(); }
