@@ -1,0 +1,100 @@
+{
+  "app": "五行穿搭",
+  "stems": "甲乙丙丁戊己庚辛壬癸",
+  "branches": "子丑寅卯辰巳午未申酉戌亥",
+  "elements": "木火土金水",
+  "comma": "、",
+  "weekdays": "日一二三四五六",
+  "tabs": { "today": "今日", "calendar": "日历", "closet": "衣柜", "chart": "命盘" },
+  "families": ["绿色系", "红色系", "大地色系", "白银色系", "蓝黑色系"],
+  "shades": {
+    "pine": "松绿", "bamboo": "竹青", "olive": "橄榄绿", "sage": "鼠尾草绿", "teal": "青碧",
+    "terracotta": "陶红", "wine": "酒红", "cinnabar": "朱砂", "rose": "玫瑰粉", "plum": "梅紫",
+    "sand": "沙色", "khaki": "卡其", "oat": "燕麦", "camel": "驼色", "coffee": "咖啡",
+    "offwhite": "米白", "coolwhite": "冷白", "silver": "银灰", "pearl": "珍珠灰",
+    "ink": "墨蓝", "mist": "雾霭蓝", "deepsea": "深海灰蓝", "black": "黑色", "charcoal": "炭灰", "denim": "牛仔蓝"
+  },
+  "cats": { "outer": "外套", "top": "上衣", "bottom": "下装", "dress": "连衣裙", "shoes": "鞋", "bag": "包和配饰" },
+  "catShort": { "outer": "外套", "top": "上衣", "bottom": "下装", "dress": "连衣裙", "shoes": "鞋", "bag": "包" },
+  "scenes": { "daily": "日常", "work": "上班", "date": "约会", "creative": "创意" },
+  "weather": { "hot": "热", "mild": "舒适", "cold": "冷" },
+  "warmth": ["薄", "适中", "厚"],
+  "levels": ["主色", "辅色", "可以穿", "少穿", "避开"],
+  "date": { "long": "{m}月{d}日 星期{w}", "short": "{m}月{d}日", "month": "{y}年{m}月", "pillar": "{p}日", "lunar": "{y}年{leap}{m}月{d}日", "leap": "闰" },
+  "today": {
+    "headline": "{main}为主，{accent}点缀",
+    "prev": "前一天", "next": "后一天", "back": "回到今天",
+    "scene": "场合", "weather": "天气",
+    "wear": "就穿这套", "another": "换一套", "redo": "重新搭配",
+    "worn": "这天穿的是这一套", "rate": "这天过得怎么样？", "rates": ["不太顺", "一般", "很顺"],
+    "swap": "换一件{cat}", "idea": "建议色", "avoid": "这天最好避开的颜色", "pieces": "这套搭配",
+    "addHint": "标着“建议色”的是配色参考。把自己的衣服加进衣柜，就会直接从里面搭。", "addLink": "去加衣服",
+    "ranking": "五行颜色排序", "why": "为什么这样推荐",
+    "whyChart": "你是{me}日主，{strength}，喜{good}，少用{bad}。",
+    "whyWinter": "你生在冬月，火能暖局，所以红色系加了分。",
+    "whySummer": "你生在夏月，水能降温，所以蓝黑色系加了分。",
+    "whyDay": "{date}是{pillar}日，天干属{a}，地支属{b}。",
+    "whyDayUp": "对你的命盘来说，这天{up}最顺，{down}最耗。",
+    "whyLog": "按你打过分的记录，{el}再加一点分。"
+  },
+  "strength": { "strong": "身强", "weak": "身弱", "balanced": "中和" },
+  "calendar": {
+    "prev": "上个月", "next": "下个月", "hint": "格子的颜色是当天的主色，点一天看搭配。圆点表示那天记过穿搭。",
+    "log": "穿搭记录", "empty": "还没有记录。在“今日”里点“就穿这套”，就会记在这里。打几次分之后，推荐会慢慢偏向让你顺的颜色。",
+    "unrated": "还没打分"
+  },
+  "closet": {
+    "title": "衣柜", "count": "{n}件", "all": "全部", "add": "添加衣服",
+    "emptyTitle": "先放几件常穿的", "emptyText": "点下面的基础款一键加入，或者拍照添加，颜色会自动识别。",
+    "basics": "基础款", "none": "这一类还没有衣服。",
+    "added": "已加入{name}", "deleted": "已删除{name}", "undo": "撤销"
+  },
+  "basics": { "whiteTee": "白T恤", "whiteShirt": "白衬衫", "blackTee": "黑T恤", "greyKnit": "灰毛衣", "navyKnit": "藏青毛衣", "jeans": "牛仔裤", "blackPants": "黑裤子", "khakis": "卡其裤", "blackCoat": "黑大衣", "camelCoat": "驼色大衣", "navyBlazer": "藏青西装", "whiteShoes": "小白鞋", "blackShoes": "黑皮鞋" },
+  "item": {
+    "new": "添加衣服", "edit": "编辑衣服",
+    "photo": "拍照或选图片", "changePhoto": "换一张照片", "removePhoto": "去掉照片", "pick": "颜色取自照片中间。不准的话，点照片上想要的位置。",
+    "cat": "类别", "color": "颜色", "custom": "自选颜色", "element": "五行", "auto": "自动（{el}）",
+    "warmth": "厚薄", "scenes": "适合场合", "scenesHint": "不选就是都适合", "name": "名字", "namePlaceholder": "可以不填",
+    "save": "保存", "delete": "删除", "cancel": "取消", "badPhoto": "这张图片打不开，换一张试试。"
+  },
+  "birth": {
+    "welcome": "每天穿什么颜色，\n看你的八字", "intro": "填一次出生时间，之后每天给你一套配色。资料只存在这台设备上。",
+    "title": "修改出生信息", "solar": "公历", "lunar": "农历",
+    "date": "出生日期", "year": "年", "month": "月", "day": "日", "time": "出生时间", "noTime": "不知道时间",
+    "place": "出生地", "choosePlace": "选择城市", "other": "其他地方", "zone": "时区", "lon": "经度（东经为正，西经为负）",
+    "solarTime": "用真太阳时", "solarTimeHint": "按出生地经度校正钟表时间",
+    "day23": "23点算第二天", "day23Hint": "有的流派在子时初就换日柱",
+    "submit": "看今天的颜色", "save": "保存", "cancel": "取消",
+    "errDate": "请填出生日期，范围是1901年到今天。", "errTime": "请填出生时间，或者勾选“不知道时间”。", "errPlace": "请选择出生地。", "errLon": "经度要在-180到180之间。"
+  },
+  "lunarMonths": ["正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊"],
+  "lunarDays": ["初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十", "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十", "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十"],
+  "chart": {
+    "pillars": ["年柱", "月柱", "日柱", "时柱"], "me": "日主", "unknown": "未知",
+    "balance": "五行分布", "good": "喜用", "bad": "少用",
+    "summary": "{me}日主，{strength}",
+    "how": "怎么算的", "solar": "公历", "lunar": "农历", "clock": "钟表时间", "dst": "夏令时", "dstValue": "已减去{n}分钟",
+    "sun": "真太阳时", "sunUsed": "{t}（时柱按这个算）", "sunOff": "{t}（没有使用）", "place": "出生地",
+    "unsure": "出生当天正好交节气，不知道时间的话月柱可能差一个月。",
+    "late": "出生在23点之后，不同流派的日柱可能不同，可以在出生信息里切换。",
+    "method": "月令权重最高，再加上各柱的天干和藏干，判断日主强弱。身弱取生扶，身强取泄耗，冬生补火，夏生补水。这是简化的算法，没有处理从格这类特殊命局。",
+    "edit": "修改出生信息",
+    "check": "和外部排盘核对", "checkHint": "点了才会把出生时间发给 bazi-lab.com。", "checkRun": "用 BaZi Lab 核对", "checking": "正在核对",
+    "checkSame": "四柱都一致。", "checkDiff": "{n}柱不同。BaZi Lab：{p}。它直接用钟表时间，不校正真太阳时和夏令时。", "checkFail": "连不上 BaZi Lab，可以打开下面的网站手动核对。",
+    "sites": ["易算", "BaZi Lab", "九风水"],
+    "data": "数据", "dataHint": "出生信息、衣柜和记录只存在这台设备的浏览器里。换手机前先导出备份。",
+    "export": "导出备份", "import": "导入备份", "clear": "清除全部数据",
+    "imported": "备份已导入", "badFile": "这个文件不是本应用的备份。", "importAsk": "导入会替换现在的出生信息、衣柜和记录。", "importYes": "替换",
+    "clearAsk": "出生信息、衣柜和穿搭记录都会删除，不能恢复。", "clearYes": "全部删除",
+    "note": "五行穿搭是传统文化里的玩法，仅供参考。"
+  },
+  "error": { "storage": "这台设备的存储空间满了，刚才的改动没有保存。可以删掉几张衣服照片再试。" },
+  "bazilab": { "keys": ["年柱", "月柱", "日柱", "时柱"] },
+  "placeGroups": { "china": "中国", "asia": "亚洲", "america": "北美", "elsewhere": "欧洲和大洋洲" },
+  "places": {
+    "beijing": "北京", "shanghai": "上海", "guangzhou": "广州", "shenzhen": "深圳", "tianjin": "天津", "chongqing": "重庆", "chengdu": "成都", "wuhan": "武汉", "xian": "西安", "nanjing": "南京", "hangzhou": "杭州", "suzhou": "苏州", "ningbo": "宁波", "wenzhou": "温州", "shenyang": "沈阳", "dalian": "大连", "changchun": "长春", "harbin": "哈尔滨", "qingdao": "青岛", "jinan": "济南", "zhengzhou": "郑州", "changsha": "长沙", "nanchang": "南昌", "fuzhou": "福州", "xiamen": "厦门", "hefei": "合肥", "kunming": "昆明", "guiyang": "贵阳", "nanning": "南宁", "haikou": "海口", "taiyuan": "太原", "shijiazhuang": "石家庄", "hohhot": "呼和浩特", "lanzhou": "兰州", "xining": "西宁", "yinchuan": "银川", "urumqi": "乌鲁木齐", "lhasa": "拉萨", "hongkong": "香港", "macau": "澳门", "taipei": "台北",
+    "singapore": "新加坡", "kualalumpur": "吉隆坡", "tokyo": "东京", "seoul": "首尔", "bangkok": "曼谷",
+    "toronto": "多伦多", "vancouver": "温哥华", "montreal": "蒙特利尔", "ottawa": "渥太华", "calgary": "卡尔加里", "edmonton": "埃德蒙顿", "newyork": "纽约", "boston": "波士顿", "chicago": "芝加哥", "houston": "休斯敦", "losangeles": "洛杉矶", "sanfrancisco": "旧金山", "seattle": "西雅图",
+    "london": "伦敦", "paris": "巴黎", "berlin": "柏林", "sydney": "悉尼", "melbourne": "墨尔本", "auckland": "奥克兰"
+  }
+}
