@@ -2,7 +2,7 @@
 (async function () {
 'use strict';
 
-const VERSION = '1';
+const VERSION = '2';
 const B = window.Bazi, { garmentIcon, flatLay } = window.Garments;
 const app = document.getElementById('app'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const T = await (await fetch('zh-CN.json?v=' + VERSION)).json();

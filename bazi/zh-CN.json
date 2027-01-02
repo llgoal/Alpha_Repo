@@ -80,7 +80,7 @@
     "method": "月令权重最高，再加上各柱的天干和藏干，判断日主强弱。身弱取生扶，身强取泄耗，冬生补火，夏生补水。这是简化的算法，没有处理从格这类特殊命局。",
     "edit": "修改出生信息",
     "check": "和外部排盘核对", "checkHint": "点了才会把出生时间发给 bazi-lab.com。", "checkRun": "用 BaZi Lab 核对", "checking": "正在核对",
-    "checkSame": "四柱都一致。", "checkDiff": "{n}柱不同。BaZi Lab：{p}。它直接用钟表时间，不校正真太阳时和夏令时。", "checkFail": "连不上 BaZi Lab，可以打开下面的网站手动核对。",
+    "checkSame": "排盘结果一致。", "checkDiff": "{n}柱不同。BaZi Lab：{p}。它直接用钟表时间，不校正真太阳时和夏令时。", "checkFail": "连不上 BaZi Lab，可以打开下面的网站手动核对。",
     "sites": ["易算", "BaZi Lab", "九风水"],
     "data": "数据", "dataHint": "出生信息、衣柜和记录只存在这台设备的浏览器里。换手机前先导出备份。",
     "export": "导出备份", "import": "导入备份", "clear": "清除全部数据",
